@@ -1,0 +1,28 @@
+name: Daily 8 PM Attendance Push Reminder
+
+on:
+  schedule:
+    # 14:30 UTC = 8:00 PM IST (UTC+5:30)
+    - cron: '30 14 * * *'
+  workflow_dispatch:
+
+jobs:
+  send-daily-reminders:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install firebase-admin
+        run: npm install --no-save firebase-admin
+
+      - name: Run daily reminder push script
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: node scripts/sendDailyReminder.js

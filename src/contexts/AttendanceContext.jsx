@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react'
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import {
   collection,
   doc,
@@ -12,9 +12,10 @@ import {
   query,
   orderBy,
   serverTimestamp,
-  writeBatch
+  writeBatch,
+  arrayUnion
 } from 'firebase/firestore'
-import { db } from '../lib/firebase'
+import { db, requestNotificationToken, onForegroundMessage, showLocalNotification } from '../lib/firebase'
 import { useAuth } from './AuthContext'
 import {
   DEFAULT_SEMESTER_CONFIG,
@@ -71,6 +72,8 @@ export function AttendanceProvider({ children }) {
   const [reminders, setReminders] = useState([])
   const [completedReminderIds, setCompletedReminderIds] = useState([])
   const [error, setError] = useState(null)
+  const knownReminderIdsRef = useRef(null)
+  const knownEventIdsRef = useRef(null)
 
   // Merged semester config (global cap/title/events + personal Quick Sync base offsets)
   const semesterConfig = useMemo(() => ({
@@ -101,12 +104,28 @@ export function AttendanceProvider({ children }) {
       (snap) => {
         if (snap.exists()) {
           const data = snap.data()
+          const nextEvents = Array.isArray(data.events) ? data.events : []
+          if (knownEventIdsRef.current !== null) {
+            for (const ev of nextEvents) {
+              if (!knownEventIdsRef.current.has(ev.id) && (ev.type === 'extra_working' || ev.type === 'exam')) {
+                showLocalNotification({
+                  title: ev.type === 'exam' ? `Exam Scheduled: ${ev.subject || ev.title}` : `Extra Working Class: ${ev.title || 'Special Class'}`,
+                  body: `Scheduled for ${ev.date}. Tap to view calendar.`,
+                  url: '/history',
+                  tag: `event-${ev.id}`
+                })
+              }
+            }
+          }
+          knownEventIdsRef.current = new Set(nextEvents.map(e => e.id))
+
           setGlobalSemester({
             semesterName: data.semesterName || DEFAULT_GLOBAL_SEMESTER.semesterName,
             totalDays: Number(data.totalDays) || 93,
-            events: Array.isArray(data.events) ? data.events : []
+            events: nextEvents
           })
         } else {
+          knownEventIdsRef.current = new Set()
           setGlobalSemester(DEFAULT_GLOBAL_SEMESTER)
         }
       },
@@ -122,6 +141,7 @@ export function AttendanceProvider({ children }) {
   useEffect(() => {
     if (!user) {
       setReminders([])
+      knownReminderIdsRef.current = null
       return
     }
 
@@ -129,7 +149,21 @@ export function AttendanceProvider({ children }) {
     const unsub = onSnapshot(
       q,
       (snap) => {
-        setReminders(snap.docs.map(d => ({ id: d.id, ...d.data() })))
+        const list = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+        if (knownReminderIdsRef.current !== null) {
+          for (const rem of list) {
+            if (!knownReminderIdsRef.current.has(rem.id) && rem.createdBy !== user.email) {
+              showLocalNotification({
+                title: `${rem.priority || 'Squad'} Reminder: ${rem.title}`,
+                body: `Due ${rem.dueDate}${rem.description ? ` — ${rem.description}` : ''}`,
+                url: '/',
+                tag: `reminder-${rem.id}`
+              })
+            }
+          }
+        }
+        knownReminderIdsRef.current = new Set(list.map(r => r.id))
+        setReminders(list)
       },
       (err) => {
         console.error('Error listening to reminders:', err)
@@ -137,6 +171,21 @@ export function AttendanceProvider({ children }) {
     )
 
     return unsub
+  }, [user])
+
+  // Foreground FCM push handler
+  useEffect(() => {
+    if (!user) return
+    let unsub = () => {}
+    onForegroundMessage((payload) => {
+      const title = payload?.notification?.title || payload?.data?.title || 'Attendance Tracker'
+      const body = payload?.notification?.body || payload?.data?.body || 'New update received'
+      const url = payload?.fcmOptions?.link || payload?.data?.url || '/'
+      showLocalNotification({ title, body, url, tag: 'fcm-foreground' })
+    }).then((fn) => {
+      if (typeof fn === 'function') unsub = fn
+    })
+    return () => unsub()
   }, [user])
 
   // Sync current user's day-based stats to their squad member summary doc
@@ -456,6 +505,46 @@ export function AttendanceProvider({ children }) {
     }
   }
 
+  // Admin-only: send optional server-side FCM broadcast via /api/broadcast-push
+  const sendAdminBroadcastPush = async ({ title, body, url = '/' }) => {
+    if (!user || !isAdmin) return
+    try {
+      const idToken = await user.getIdToken()
+      await fetch('/api/broadcast-push', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`
+        },
+        body: JSON.stringify({ title, body, url })
+      })
+    } catch {
+      // Silently ignore if serverless broadcast endpoint is not configured yet
+    }
+  }
+
+  // Request browser push permission and store FCM device token in Firestore user doc
+  const enablePushNotifications = async () => {
+    if (!user) return { success: false, error: 'Sign in first to enable notifications' }
+    const res = await requestNotificationToken()
+    if (!res.success) return res
+
+    try {
+      await setDoc(
+        doc(db, 'users', user.uid),
+        {
+          fcmTokens: arrayUnion(res.token),
+          notificationsEnabled: true,
+          updatedAt: serverTimestamp()
+        },
+        { merge: true }
+      )
+      return { success: true, token: res.token }
+    } catch (err) {
+      return { success: false, error: err.message }
+    }
+  }
+
   // Admin-only: add shared calendar event (extra_working | holiday | exam)
   const addCalendarEvent = async (eventData) => {
     if (!isAdmin) return { success: false, error: 'Admin access required' }
@@ -469,7 +558,15 @@ export function AttendanceProvider({ children }) {
       createdAt: new Date().toISOString()
     }
     const nextEvents = [...(globalSemester.events || []), newEvent]
-    return saveSemesterConfig({ events: nextEvents })
+    const res = await saveSemesterConfig({ events: nextEvents })
+    if (res.success && (newEvent.type === 'extra_working' || newEvent.type === 'exam')) {
+      sendAdminBroadcastPush({
+        title: newEvent.type === 'exam' ? `Exam Scheduled: ${newEvent.subject || newEvent.title}` : `Extra Class Notice: ${newEvent.title}`,
+        body: `Date: ${newEvent.date} — Check your calendar for details.`,
+        url: '/history'
+      })
+    }
+    return res
   }
 
   // Admin-only: remove shared calendar event
@@ -734,6 +831,11 @@ export function AttendanceProvider({ children }) {
         createdBy: user.email,
         createdAt: serverTimestamp()
       })
+      sendAdminBroadcastPush({
+        title: `${priority || 'Notice'}: ${title.trim()}`,
+        body: `Due ${dueDate}${description?.trim() ? ` — ${description.trim()}` : ''}`,
+        url: '/'
+      })
       return { success: true, id: docRef.id }
     } catch (err) {
       return { success: false, error: err.message }
@@ -818,6 +920,58 @@ export function AttendanceProvider({ children }) {
     return alerts
   }, [getOverallStats, dailyRecords, sharedEvents])
 
+  // Local 8:00 PM Daily Check-In Reminder + < 76% Condonation Warning push notifications
+  useEffect(() => {
+    if (!user || typeof window === 'undefined' || !('Notification' in window)) return
+    if (Notification.permission !== 'granted') return
+
+    const stats = getOverallStats()
+    const todayStr = toLocalDateString(new Date())
+    const todayRecord = dailyRecords.find(r => r.date === todayStr)
+    const meta = getDateMetadata(todayStr, sharedEvents)
+
+    // 1. Condonation warning if attendance drops below 76%
+    if (stats.workingDays > 0 && stats.percentage < 76) {
+      const warnKey = `condonation_warn_${todayStr}_${stats.workingDays}_${stats.presentDays}`
+      if (!localStorage.getItem(warnKey)) {
+        localStorage.setItem(warnKey, '1')
+        showLocalNotification({
+          title: 'Condonation Warning ⚠️',
+          body: `Your attendance is ${stats.percentage.toFixed(2)}% (below 76%). Attend continuously to stay safe!`,
+          url: '/',
+          tag: 'condonation-warning'
+        })
+      }
+    }
+
+    // 2. Local 8:00 PM daily check-in reminder if today is an unmarked working day
+    if (todayRecord || meta.effectiveHolidayName) return
+
+    const checkAndNotify8pm = () => {
+      const key = `daily_reminded_${todayStr}`
+      if (localStorage.getItem(key)) return
+      localStorage.setItem(key, '1')
+      showLocalNotification({
+        title: '8:00 PM Attendance Check-In',
+        body: "You haven't marked today's attendance yet. Tap to mark Present or Absent.",
+        url: '/',
+        tag: 'daily-8pm-reminder'
+      })
+    }
+
+    const now = new Date()
+    const eightPm = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 20, 0, 0, 0)
+    const msUntilEightPm = eightPm.getTime() - now.getTime()
+
+    if (msUntilEightPm <= 0) {
+      checkAndNotify8pm()
+      return undefined
+    }
+
+    const timerId = setTimeout(checkAndNotify8pm, msUntilEightPm)
+    return () => clearTimeout(timerId)
+  }, [user, dailyRecords, sharedEvents, getOverallStats])
+
   const unreadAlertCount = useMemo(() => {
     const pendingReminders = reminders.filter(r => !completedReminderIds.includes(r.id)).length
     return pendingReminders + smartAlerts.length
@@ -899,6 +1053,7 @@ export function AttendanceProvider({ children }) {
     addReminder,
     deleteReminder,
     toggleReminderComplete,
+    enablePushNotifications,
     refreshData: () => loadData(true),
     // Computed
     getOverallStats,

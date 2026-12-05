@@ -13,6 +13,7 @@ import { Skeleton } from '../components/ui/LoadingScreen'
 import { formatDate, getWeekDates, isPastDate, toLocalDateString, parseLocalDate } from '../lib/utils'
 import { getDateMetadata } from '../lib/attendance'
 import { AdminFriendAttendancePanel } from '../components/admin/AdminFriendAttendancePanel'
+import { PwaInstallPushBanner } from '../components/pwa/PwaInstallPushBanner'
 import {
   Calendar,
   Target,
@@ -300,6 +301,9 @@ ${safeMsg}
 
   return (
     <div className="space-y-6">
+      {/* PWA Install & Phone Notifications Prompt */}
+      <PwaInstallPushBanner />
+
       {/* Top-of-Dashboard Urgent Alerts & Exam Countdown Banner */}
       {showTopBanner && (
         <Card className="overflow-hidden border-primary-200 dark:border-primary-800/80 bg-gradient-to-r from-primary-50/70 via-white to-info-50/70 dark:from-dark-900 dark:via-dark-900 dark:to-primary-950/30">

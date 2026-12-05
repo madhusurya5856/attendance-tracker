@@ -15,9 +15,26 @@ import { cn } from '../lib/utils'
 
 export function SettingsPage() {
   const { user, userProfile, isAdmin, logout } = useAuth()
-  const { subjects, archiveSemester, refreshData } = useAttendance()
+  const { subjects, archiveSemester, enablePushNotifications, refreshData } = useAttendance()
   const { darkMode, systemPreference, setLightMode, setDarkMode } = useTheme()
   const { success: toastSuccess, error: toastError } = useToast()
+
+  const [enablingPush, setEnablingPush] = useState(false)
+  const [pushPerm, setPushPerm] = useState(() => (typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'))
+
+  const handleEnablePush = async () => {
+    setEnablingPush(true)
+    const res = await enablePushNotifications()
+    setEnablingPush(false)
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      setPushPerm(Notification.permission)
+    }
+    if (res.success) {
+      toastSuccess('Phone push notifications enabled!')
+    } else {
+      toastError(res.error || 'Could not enable push notifications')
+    }
+  }
 
   const [notifications, setNotifications] = useState({
     dailyReminder: true,
@@ -176,9 +193,17 @@ export function SettingsPage() {
             </div>
             <div>
               <h3 className="font-semibold text-dark-900 dark:text-dark-100">Notifications</h3>
-              <p className="text-sm text-dark-500 dark:text-dark-400">Configure when you want to be reminded</p>
+              <p className="text-sm text-dark-500 dark:text-dark-400">Configure push alerts and daily 8:00 PM reminders</p>
             </div>
           </div>
+          <Button
+            size="sm"
+            variant={pushPerm === 'granted' ? 'outline' : 'primary'}
+            loading={enablingPush}
+            onClick={handleEnablePush}
+          >
+            {pushPerm === 'granted' ? 'Push Enabled (Refresh Token)' : 'Enable Phone Notifications'}
+          </Button>
         </div>
         <div className="p-4 space-y-4">
           {[
