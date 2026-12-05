@@ -324,4 +324,5 @@ MIT License - feel free to use for your college projects!
 
 ---
 
-**Built with ❤️ for college students everywhere. Stay above 75%!** 🎓
+**Built with ❤️ for college students everywhere. Stay above 75%!** 🎓#   a t t e n d a n c e - t r a c k e r  
+ 
