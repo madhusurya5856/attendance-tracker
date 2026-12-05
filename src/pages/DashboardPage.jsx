@@ -32,7 +32,12 @@ import {
   RefreshCw,
   Coffee,
   MessageCircle,
-  Shield
+  Shield,
+  Bell,
+  ChevronDown,
+  ChevronUp,
+  X,
+  Check
 } from 'lucide-react'
 import { cn } from '../lib/utils'
 import html2canvas from 'html2canvas'
@@ -44,6 +49,8 @@ export function DashboardPage() {
     semesterConfig,
     sharedEvents,
     dailyRecords,
+    reminders,
+    completedReminderIds,
     loading,
     getOverallStats,
     getSimulatedStats,
@@ -51,10 +58,13 @@ export function DashboardPage() {
     logDailyAttendance,
     syncFromPortal,
     saveSemesterConfig,
-    resetSemester
+    resetSemester,
+    toggleReminderComplete
   } = useAttendance()
   const { success: toastSuccess, error: toastError } = useToast()
 
+  const [bannerDismissed, setBannerDismissed] = useState(false)
+  const [bannerCollapsed, setBannerCollapsed] = useState(false)
   const [showSimulator, setShowSimulator] = useState(false)
   const [showSemesterModal, setShowSemesterModal] = useState(false)
   const [showShareModal, setShowShareModal] = useState(false)
@@ -250,8 +260,146 @@ ${safeMsg}
   const semTargetProgress = Math.min(100, (stats.presentDays / stats.minDaysNeeded) * 100)
   const formatDelta = (val) => `${val >= 0 ? '+' : ''}${val.toFixed(2)}%`
 
+  // Urgent Alerts & Exam Countdown Banner data
+  const todayStr = toLocalDateString(new Date())
+  const todayLocal = parseLocalDate(todayStr)
+
+  const upcomingExams = [
+    ...sharedEvents
+      .filter(e => e.type === 'exam' && e.date >= todayStr)
+      .map(e => ({
+        id: e.id,
+        date: e.date,
+        label: e.examType ? `${e.examType}${e.subject ? ` (${e.subject})` : ''}` : (e.subject || e.title || 'Exam')
+      })),
+    ...reminders
+      .filter(r => r.priority === 'Exam' && !completedReminderIds.includes(r.id) && r.dueDate >= todayStr)
+      .map(r => ({
+        id: r.id,
+        date: r.dueDate,
+        label: r.title
+      }))
+  ].sort((a, b) => a.date.localeCompare(b.date))
+
+  const nextExam = upcomingExams[0] || null
+  const nextExamDays = nextExam
+    ? Math.round((parseLocalDate(nextExam.date) - todayLocal) / (1000 * 60 * 60 * 24))
+    : null
+
+  const activeReminders = reminders.filter(r => !completedReminderIds.includes(r.id))
+  const hasAttendanceWarning = stats.workingDays > 0 && (stats.percentage < 75 || (stats.percentage >= 75 && stats.percentage <= 76.5))
+  const showTopBanner = !bannerDismissed && (nextExam || activeReminders.length > 0 || hasAttendanceWarning)
+
+  const getDeadlineBadgeText = (dueDate) => {
+    const diff = Math.round((parseLocalDate(dueDate) - todayLocal) / (1000 * 60 * 60 * 24))
+    if (diff < 0) return { text: `Overdue ${Math.abs(diff)}d`, variant: 'danger' }
+    if (diff === 0) return { text: 'Due Today', variant: 'danger' }
+    if (diff === 1) return { text: 'Due Tomorrow', variant: 'warning' }
+    return { text: `${diff} Days Left`, variant: diff <= 3 ? 'warning' : 'info' }
+  }
+
   return (
     <div className="space-y-6">
+      {/* Top-of-Dashboard Urgent Alerts & Exam Countdown Banner */}
+      {showTopBanner && (
+        <Card className="overflow-hidden border-primary-200 dark:border-primary-800/80 bg-gradient-to-r from-primary-50/70 via-white to-info-50/70 dark:from-dark-900 dark:via-dark-900 dark:to-primary-950/30">
+          <div className="p-3.5 sm:p-4 flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2.5 min-w-0 flex-wrap">
+              <div className="w-8 h-8 rounded-xl bg-primary-100 dark:bg-primary-900/40 flex items-center justify-center flex-shrink-0">
+                <Bell className="w-4 h-4 text-primary-600 dark:text-primary-400" />
+              </div>
+              <span className="font-semibold text-sm text-dark-900 dark:text-dark-100">
+                Important Reminders &amp; Exam Countdown
+              </span>
+              {nextExam && (
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300 border border-purple-200 dark:border-purple-700/60">
+                  📝 {nextExam.label}{' '}
+                  {nextExamDays === 0 ? 'Today!' : nextExamDays === 1 ? 'Tomorrow' : `in ${nextExamDays} Days`}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => setBannerCollapsed(c => !c)}
+                className="p-1.5 rounded-lg text-dark-500 hover:bg-dark-100 dark:hover:bg-dark-800"
+                aria-label={bannerCollapsed ? 'Expand banner' : 'Collapse banner'}
+              >
+                {bannerCollapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => setBannerDismissed(true)}
+                className="p-1.5 rounded-lg text-dark-500 hover:bg-dark-100 dark:hover:bg-dark-800"
+                aria-label="Dismiss banner"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {!bannerCollapsed && (
+            <div className="px-3.5 sm:px-4 pb-3.5 sm:pb-4 space-y-2.5 border-t border-dark-100 dark:border-dark-800 pt-3">
+              {/* Smart Attendance Warning Strip */}
+              {hasAttendanceWarning && (
+                <div className={cn(
+                  'px-3 py-2 rounded-xl border text-xs sm:text-sm font-medium flex items-center gap-2',
+                  stats.percentage < 75
+                    ? 'bg-danger-50 dark:bg-danger-900/25 border-danger-200 dark:border-danger-800 text-danger-800 dark:text-danger-200'
+                    : 'bg-warning-50 dark:bg-warning-900/25 border-warning-200 dark:border-warning-800 text-warning-800 dark:text-warning-200'
+                )}>
+                  <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                  <span>
+                    {stats.percentage < 75
+                      ? `Condonation Alert (${stats.percentage.toFixed(2)}%): Attend the next ${stats.recoveryDays} working day${stats.recoveryDays === 1 ? '' : 's'} continuously to reach 75%!`
+                      : `Borderline Warning (${stats.percentage.toFixed(2)}%): 1 absent day tomorrow drops you to ${stats.ifAbsentPct.toFixed(2)}% (below 75%)!`}
+                  </span>
+                </div>
+              )}
+
+              {/* Active Deadlines & Notices with 1-tap Done */}
+              {activeReminders.length > 0 && (
+                <div className="grid sm:grid-cols-2 gap-2">
+                  {activeReminders.slice(0, 4).map(item => {
+                    const countdown = getDeadlineBadgeText(item.dueDate)
+                    return (
+                      <div
+                        key={item.id}
+                        className="p-2.5 rounded-xl bg-white dark:bg-dark-800/80 border border-dark-200/80 dark:border-dark-700 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <Badge variant={item.priority === 'Exam' ? 'danger' : item.priority === 'Deadline' ? 'warning' : item.priority === 'Fee' ? 'info' : 'default'} className="text-[10px]">
+                              {item.priority}
+                            </Badge>
+                            <Badge variant={countdown.variant} className="text-[10px]">
+                              {countdown.text}
+                            </Badge>
+                          </div>
+                          <p className="font-medium text-xs sm:text-sm text-dark-900 dark:text-dark-100 truncate mt-1">
+                            {item.title}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => toggleReminderComplete(item.id)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-primary-50 hover:bg-primary-100 dark:bg-primary-900/30 dark:hover:bg-primary-900/50 text-primary-700 dark:text-primary-300 flex-shrink-0 transition-colors"
+                          aria-label={`Mark ${item.title} done`}
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          Done
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
+
       {/* Semester Bar & Quick Actions */}
       <Card className="p-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">

@@ -81,18 +81,7 @@ export function Header() {
             </div>
 
             {/* Right side actions */}
-            <div className="flex items-center gap-2 sm:gap-3">
-              {/* Theme Toggle */}
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={toggleDarkMode}
-                aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-                className="hidden sm:flex"
-              >
-                {darkMode ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
-              </Button>
-
+            <div className="flex items-center gap-1.5 sm:gap-3">
               {/* Overall Status Badge */}
               {userProfile && (
                 <Link to="/" className="hidden sm:block">
@@ -101,6 +90,17 @@ export function Header() {
                   </Badge>
                 </Link>
               )}
+
+              {/* Theme Toggle (Always visible on mobile + desktop right next to Bell) */}
+              <button
+                type="button"
+                onClick={toggleDarkMode}
+                aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+                title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+                className="p-2 rounded-xl text-dark-600 dark:text-dark-300 hover:bg-dark-100 dark:hover:bg-dark-800 transition-colors"
+              >
+                {darkMode ? <Sun className="w-5 h-5 text-warning-500" /> : <Moon className="w-5 h-5 text-dark-700" />}
+              </button>
 
               {/* Notification Bell with Unread Badge */}
               <button
@@ -276,6 +276,19 @@ export function Header() {
                 >
                   <Camera className="w-5 h-5" />
                   Edit Profile & Photo
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleDarkMode}
+                  className="flex items-center justify-between px-3 py-2.5 rounded-xl text-base font-medium text-dark-600 dark:text-dark-400 hover:text-dark-900 dark:hover:text-dark-100 hover:bg-dark-100 dark:hover:bg-dark-800"
+                >
+                  <span className="flex items-center gap-3">
+                    {darkMode ? <Sun className="w-5 h-5 text-warning-500" /> : <Moon className="w-5 h-5" />}
+                    {darkMode ? 'Light Mode' : 'Dark Mode'}
+                  </span>
+                  <span className="text-xs px-2 py-0.5 rounded-full bg-dark-100 dark:bg-dark-800 text-dark-700 dark:text-dark-300">
+                    {darkMode ? 'Dark On' : 'Light On'}
+                  </span>
                 </button>
               </div>
             </div>

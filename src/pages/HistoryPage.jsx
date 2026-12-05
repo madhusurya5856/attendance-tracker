@@ -9,7 +9,7 @@ import { Modal } from '../components/ui/Modal'
 import { Badge, StatusBadge } from '../components/ui/Badge'
 import { ProgressRing } from '../components/ui/ProgressRing'
 import { Skeleton } from '../components/ui/LoadingScreen'
-import { Calendar, Trash2, RotateCcw, ChevronLeft, ChevronRight, CheckCircle, XCircle, Coffee, Plus, BookOpen } from 'lucide-react'
+import { Calendar, Trash2, RotateCcw, ChevronLeft, ChevronRight, CheckCircle, XCircle, Coffee, Plus, BookOpen, Bell, Check } from 'lucide-react'
 import { cn, formatDate, getMonthDates, parseLocalDate, toLocalDateString } from '../lib/utils'
 import { getDateMetadata } from '../lib/attendance'
 
@@ -21,6 +21,8 @@ export function HistoryPage() {
     semesterHistory,
     dailyRecords,
     sharedEvents,
+    reminders,
+    completedReminderIds,
     loading,
     archiveSemester,
     resetSemester,
@@ -28,6 +30,7 @@ export function HistoryPage() {
     addCalendarEvent,
     deleteCalendarEvent,
     logDailyAttendance,
+    toggleReminderComplete,
     getOverallStats
   } = useAttendance()
   const { success: toastSuccess, error: toastError } = useToast()
@@ -158,6 +161,7 @@ export function HistoryPage() {
   const getDayInfo = (date) => {
     const record = dailyRecords.find(r => r.date === date)
     const meta = getDateMetadata(date, sharedEvents)
+    const dayReminders = (reminders || []).filter(r => r.dueDate === date)
 
     let status = null
     if (record?.status === 'present') status = 'present'
@@ -166,9 +170,11 @@ export function HistoryPage() {
 
     return {
       status,
+      rawStatus: record?.status || null,
       holiday: meta.effectiveHolidayName,
       extraWorking: meta.extraWorking,
-      exams: meta.exams
+      exams: meta.exams,
+      reminders: dayReminders
     }
   }
 
@@ -302,119 +308,242 @@ export function HistoryPage() {
               ))}
 
               {monthDates.map(date => {
-                const { status, holiday, extraWorking, exams } = getDayInfo(date)
+                const { status, holiday, extraWorking, exams, reminders: dayReminders } = getDayInfo(date)
                 const isToday = toLocalDateString(new Date()) === date
                 const isSelected = selectedCalDate === date
+                const hasAmberEvent = Boolean(extraWorking || dayReminders.length > 0)
+                const hasPurpleExam = exams.length > 0
 
                 return (
                   <button
                     key={date}
                     type="button"
-                    onClick={() => setSelectedCalDate(isSelected ? null : date)}
+                    onClick={() => setSelectedCalDate(date)}
                     className={cn(
-                      'min-h-[64px] p-1.5 relative rounded-xl transition-all border text-left flex flex-col justify-between',
-                      status === 'present' && 'bg-primary-100 dark:bg-primary-900/30 border-primary-300 dark:border-primary-800 text-primary-900 dark:text-primary-100',
-                      status === 'absent' && 'bg-danger-100 dark:bg-danger-900/30 border-danger-300 dark:border-danger-800 text-danger-900 dark:text-danger-100',
-                      status === 'holiday' && 'bg-info-50 dark:bg-info-900/20 border-info-200 dark:border-info-800 text-info-800 dark:text-info-200',
-                      status === null && exams.length > 0 && 'bg-warning-50 dark:bg-warning-900/20 border-warning-300 dark:border-warning-700 text-warning-900 dark:text-warning-100',
-                      status === null && exams.length === 0 && 'bg-dark-50 dark:bg-dark-800/60 border-dark-100 dark:border-dark-700 text-dark-700 dark:text-dark-300 hover:border-primary-400',
+                      'min-h-[54px] sm:min-h-[64px] p-1.5 sm:p-2 relative rounded-xl transition-all border text-left flex flex-col items-center justify-between',
+                      status === 'present' && 'bg-emerald-50 dark:bg-emerald-900/25 border-emerald-300 dark:border-emerald-700 text-emerald-900 dark:text-emerald-100',
+                      status === 'absent' && 'bg-red-50 dark:bg-red-900/25 border-red-300 dark:border-red-700 text-red-900 dark:text-red-100',
+                      status === 'holiday' && 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200',
+                      status === null && hasPurpleExam && 'bg-purple-50 dark:bg-purple-900/25 border-purple-300 dark:border-purple-700 text-purple-900 dark:text-purple-100',
+                      status === null && !hasPurpleExam && hasAmberEvent && 'bg-amber-50 dark:bg-amber-900/20 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-100',
+                      status === null && !hasPurpleExam && !hasAmberEvent && 'bg-white dark:bg-dark-800/60 border-dark-200 dark:border-dark-700 text-dark-800 dark:text-dark-200 hover:border-primary-400',
+                      hasPurpleExam && status !== null && 'ring-2 ring-purple-500/70',
+                      !hasPurpleExam && hasAmberEvent && status !== null && 'ring-2 ring-amber-500/70',
                       isToday && 'ring-2 ring-primary-500',
                       isSelected && 'ring-2 ring-warning-400'
                     )}
-                    aria-label={`${formatDate(date)}: ${holiday || status || 'Not logged'}`}
+                    aria-label={`${formatDate(date)}: ${holiday || status || 'Tap for details'}`}
                   >
-                    <div className="flex items-center justify-between w-full">
-                      <span className="text-sm font-bold">{parseLocalDate(date).getDate()}</span>
-                      <div className="flex items-center gap-0.5">
-                        {exams.length > 0 && <span className="w-2 h-2 rounded-full bg-warning-500" title="Exam" />}
-                        {extraWorking && <span className="w-2 h-2 rounded-full bg-primary-400" title="Extra Working Day" />}
-                        {status === 'present' && <span className="w-2 h-2 rounded-full bg-primary-500" />}
-                        {status === 'absent' && <span className="w-2 h-2 rounded-full bg-danger-500" />}
-                        {status === 'holiday' && <span className="w-2 h-2 rounded-full bg-info-500" />}
-                      </div>
-                    </div>
-                    <div className="w-full space-y-0.5">
-                      {exams.length > 0 && (
-                        <span className="block text-[9px] leading-tight font-semibold truncate text-warning-700 dark:text-warning-300">
-                          📝 {exams[0].subject || exams[0].title}
-                        </span>
-                      )}
-                      {extraWorking && (
-                        <span className="block text-[9px] leading-tight font-semibold truncate text-primary-700 dark:text-primary-300">
-                          +Extra Day
-                        </span>
-                      )}
-                      {holiday && !extraWorking && (
-                        <span className="block text-[10px] leading-tight font-medium truncate opacity-80">
-                          {holiday}
-                        </span>
-                      )}
+                    <span className="text-sm sm:text-base font-bold leading-none mt-0.5">
+                      {parseLocalDate(date).getDate()}
+                    </span>
+
+                    {/* Color-coded indicator dots (no truncated text on mobile) */}
+                    <div className="flex items-center justify-center gap-1 flex-wrap mt-1.5 min-h-[10px]">
+                      {status === 'present' && <span className="w-2 h-2 rounded-full bg-emerald-500" title="Present" />}
+                      {status === 'absent' && <span className="w-2 h-2 rounded-full bg-red-500" title="Absent" />}
+                      {status === 'holiday' && <span className="w-2 h-2 rounded-full bg-blue-500" title="Holiday" />}
+                      {hasPurpleExam && <span className="w-2 h-2 rounded-full bg-purple-500" title="Exam" />}
+                      {hasAmberEvent && <span className="w-2 h-2 rounded-full bg-amber-500" title="Extra Class / Deadline" />}
                     </div>
                   </button>
                 )
               })}
             </div>
 
-            {/* Selected Date Action Bar */}
+            {/* 5-Color Legend */}
+            <div className="flex flex-wrap gap-3 sm:gap-4 mt-6 pt-4 border-t border-dark-100 dark:border-dark-800">
+              <div className="flex items-center gap-2 text-xs sm:text-sm text-dark-700 dark:text-dark-300">
+                <span className="w-3 h-3 rounded-full bg-emerald-500" />
+                Present Day
+              </div>
+              <div className="flex items-center gap-2 text-xs sm:text-sm text-dark-700 dark:text-dark-300">
+                <span className="w-3 h-3 rounded-full bg-red-500" />
+                Absent Day
+              </div>
+              <div className="flex items-center gap-2 text-xs sm:text-sm text-dark-700 dark:text-dark-300">
+                <span className="w-3 h-3 rounded-full bg-blue-500" />
+                Sunday / 2nd Sat / Holiday
+              </div>
+              <div className="flex items-center gap-2 text-xs sm:text-sm text-dark-700 dark:text-dark-300">
+                <span className="w-3 h-3 rounded-full bg-purple-500" />
+                Exam Date
+              </div>
+              <div className="flex items-center gap-2 text-xs sm:text-sm text-dark-700 dark:text-dark-300">
+                <span className="w-3 h-3 rounded-full bg-amber-500" />
+                Extra Class / Deadline
+              </div>
+            </div>
+          </Card>
+
+          {/* Tap Any Date -> Full Details Modal */}
+          <Modal
+            isOpen={!!selectedCalDate}
+            onClose={() => setSelectedCalDate(null)}
+            title={selectedCalDate ? parseLocalDate(selectedCalDate).toLocaleDateString('en-US', {
+              weekday: 'long',
+              month: 'long',
+              day: 'numeric',
+              year: 'numeric'
+            }) : 'Date Details'}
+            size="md"
+          >
             {selectedCalDate && (() => {
-              const meta = getDateMetadata(selectedCalDate, sharedEvents)
+              const info = getDayInfo(selectedCalDate)
+              const isNonWorking = Boolean(info.holiday && !info.extraWorking)
+              const attendanceLabel = info.rawStatus === 'present'
+                ? 'Present'
+                : info.rawStatus === 'absent'
+                ? 'Absent'
+                : info.rawStatus === 'holiday' || isNonWorking
+                ? 'Non-Working Day'
+                : 'Not Logged'
+
+              const holidayDisplayTitle = info.holiday
+                ? (info.holiday === 'Sunday'
+                  ? 'Sunday Holiday'
+                  : info.holiday === '2nd Saturday'
+                  ? '2nd Saturday Holiday'
+                  : info.holiday.toLowerCase().includes('holiday') || info.holiday.toLowerCase().includes('pongal')
+                  ? info.holiday
+                  : `Public Holiday: ${info.holiday}`)
+                : null
+
               return (
-                <div className="mt-4 p-4 rounded-xl bg-dark-50 dark:bg-dark-800 border border-dark-200 dark:border-dark-700 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                  <div>
-                    <p className="font-semibold text-dark-900 dark:text-dark-100">
-                      {formatDate(selectedCalDate, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-                    </p>
-                    {meta.effectiveHolidayName && (
-                      <p className="text-xs text-info-600 dark:text-info-400">
-                        Holiday: {meta.effectiveHolidayName}
-                      </p>
+                <div className="space-y-4">
+                  {/* Status & Event Titles */}
+                  <div className="space-y-2">
+                    <div className="p-3.5 rounded-xl bg-dark-50 dark:bg-dark-800 border border-dark-200 dark:border-dark-700 flex items-center justify-between gap-2">
+                      <span className="text-xs font-medium text-dark-500 dark:text-dark-400">Your Attendance</span>
+                      <Badge
+                        variant={
+                          attendanceLabel === 'Present'
+                            ? 'success'
+                            : attendanceLabel === 'Absent'
+                            ? 'danger'
+                            : attendanceLabel === 'Non-Working Day'
+                            ? 'info'
+                            : 'default'
+                        }
+                      >
+                        {attendanceLabel}
+                      </Badge>
+                    </div>
+
+                    {holidayDisplayTitle && (
+                      <div className="p-3.5 rounded-xl bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+                          Holiday
+                        </p>
+                        <p className="font-semibold text-sm text-blue-900 dark:text-blue-100 mt-0.5">
+                          {holidayDisplayTitle}
+                        </p>
+                      </div>
                     )}
-                    {meta.extraWorking && (
-                      <p className="text-xs text-primary-600 dark:text-primary-400">
-                        Extra Working Day: {meta.extraWorking.title || 'Special Class'}
-                      </p>
+
+                    {info.extraWorking && (
+                      <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                          Extra Working Class
+                        </p>
+                        <p className="font-semibold text-sm text-amber-900 dark:text-amber-100 mt-0.5">
+                          Extra Class: {info.extraWorking.title || 'Special Class'}
+                        </p>
+                      </div>
                     )}
-                    {meta.exams.length > 0 && (
-                      <p className="text-xs text-warning-600 dark:text-warning-400">
-                        Exams: {meta.exams.map(e => e.title).join(', ')}
-                      </p>
-                    )}
+
+                    {info.exams.map(ex => (
+                      <div key={ex.id} className="p-3.5 rounded-xl bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-purple-700 dark:text-purple-300">
+                          Scheduled Exam
+                        </p>
+                        <p className="font-semibold text-sm text-purple-900 dark:text-purple-100 mt-0.5">
+                          {ex.examType ? `${ex.examType} Exam: ` : ''}{ex.subject || ex.title}
+                        </p>
+                      </div>
+                    ))}
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <Button size="sm" onClick={() => handleCalendarAction(selectedCalDate, 'present')} leftIcon={<CheckCircle className="w-4 h-4" />}>
-                      Present
-                    </Button>
-                    <Button size="sm" variant="danger" onClick={() => handleCalendarAction(selectedCalDate, 'absent')} leftIcon={<XCircle className="w-4 h-4" />}>
-                      Absent
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => handleCalendarAction(selectedCalDate, 'holiday')} leftIcon={<Coffee className="w-4 h-4" />}>
-                      Holiday
-                    </Button>
+
+                  {/* Reminders / Deadlines on this date */}
+                  {info.reminders.length > 0 && (
+                    <div className="space-y-2">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-dark-500 dark:text-dark-400 flex items-center gap-1.5">
+                        <Bell className="w-3.5 h-3.5 text-amber-500" />
+                        Deadlines &amp; Reminders on This Date
+                      </p>
+                      {info.reminders.map(rem => {
+                        const isDone = completedReminderIds.includes(rem.id)
+                        return (
+                          <div
+                            key={rem.id}
+                            className="p-3 rounded-xl bg-amber-50/60 dark:bg-amber-900/15 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <Badge variant={rem.priority === 'Exam' ? 'danger' : rem.priority === 'Deadline' ? 'warning' : 'info'} className="text-[10px]">
+                                  {rem.priority}
+                                </Badge>
+                                {isDone && <Badge variant="success" className="text-[10px]">Done</Badge>}
+                              </div>
+                              <p className={cn('font-medium text-sm mt-1', isDone && 'line-through opacity-70')}>
+                                {rem.title}
+                              </p>
+                              {rem.description && (
+                                <p className="text-xs text-dark-600 dark:text-dark-400">{rem.description}</p>
+                              )}
+                            </div>
+                            <Button
+                              size="sm"
+                              variant={isDone ? 'outline' : 'primary'}
+                              onClick={() => toggleReminderComplete(rem.id)}
+                              leftIcon={<Check className="w-3.5 h-3.5" />}
+                            >
+                              {isDone ? 'Undo' : 'Done'}
+                            </Button>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+
+                  {/* Quick Attendance Update Buttons */}
+                  <div className="pt-2 border-t border-dark-100 dark:border-dark-800 space-y-2">
+                    <p className="text-xs font-medium text-dark-500 dark:text-dark-400">
+                      {isNonWorking
+                        ? 'This is a non-working day. You can still override if college held an extra class:'
+                        : 'Update attendance for this working day:'}
+                    </p>
+                    <div className="grid grid-cols-3 gap-2">
+                      <Button
+                        size="sm"
+                        variant={info.rawStatus === 'present' ? 'primary' : 'outline'}
+                        onClick={() => handleCalendarAction(selectedCalDate, 'present')}
+                        leftIcon={<CheckCircle className="w-4 h-4" />}
+                      >
+                        Present
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={info.rawStatus === 'absent' ? 'danger' : 'outline'}
+                        onClick={() => handleCalendarAction(selectedCalDate, 'absent')}
+                        leftIcon={<XCircle className="w-4 h-4" />}
+                      >
+                        Absent
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={info.rawStatus === 'holiday' ? 'secondary' : 'outline'}
+                        onClick={() => handleCalendarAction(selectedCalDate, 'holiday')}
+                        leftIcon={<Coffee className="w-4 h-4" />}
+                      >
+                        Holiday
+                      </Button>
+                    </div>
                   </div>
                 </div>
               )
             })()}
-
-            {/* Legend */}
-            <div className="flex flex-wrap gap-4 mt-6 pt-4 border-t border-dark-100 dark:border-dark-800">
-              <div className="flex items-center gap-2 text-sm text-dark-600 dark:text-dark-400">
-                <div className="w-4 h-4 rounded bg-primary-200 dark:bg-primary-900/40" />
-                Present (+1 Day)
-              </div>
-              <div className="flex items-center gap-2 text-sm text-dark-600 dark:text-dark-400">
-                <div className="w-4 h-4 rounded bg-danger-200 dark:bg-danger-900/40" />
-                Absent (+1 Working Day)
-              </div>
-              <div className="flex items-center gap-2 text-sm text-dark-600 dark:text-dark-400">
-                <div className="w-4 h-4 rounded bg-info-100 dark:bg-info-900/30 border border-info-300 dark:border-info-700" />
-                Holiday (Excluded)
-              </div>
-              <div className="flex items-center gap-2 text-sm text-dark-600 dark:text-dark-400">
-                <div className="w-4 h-4 rounded bg-warning-100 dark:bg-warning-900/30 border border-warning-400" />
-                Exam / Special Class
-              </div>
-            </div>
-          </Card>
+          </Modal>
 
           {/* Shared Exam Schedule, Extra Classes & Declared Holidays */}
           <Card className="overflow-hidden">
