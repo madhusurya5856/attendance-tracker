@@ -11,7 +11,8 @@ import { Input } from '../components/ui/Input'
 import { Modal } from '../components/ui/Modal'
 import { Skeleton } from '../components/ui/LoadingScreen'
 import { formatDate, getWeekDates, isPastDate, toLocalDateString, parseLocalDate } from '../lib/utils'
-import { getPreMarkedHoliday } from '../lib/attendance'
+import { getDateMetadata } from '../lib/attendance'
+import { AdminFriendAttendancePanel } from '../components/admin/AdminFriendAttendancePanel'
 import {
   Calendar,
   Target,
@@ -38,9 +39,10 @@ import html2canvas from 'html2canvas'
 
 export function DashboardPage() {
   const navigate = useNavigate()
-  const { userProfile } = useAuth()
+  const { userProfile, isAdmin } = useAuth()
   const {
     semesterConfig,
+    sharedEvents,
     dailyRecords,
     loading,
     getOverallStats,
@@ -101,7 +103,8 @@ export function DashboardPage() {
   const weekDates = getWeekDates(new Date(Date.now() + weekOffset * 7 * 24 * 60 * 60 * 1000))
   const selectedDayRecord = dailyRecords.find(r => r.date === selectedDate)
   const selectedStatus = selectedDayRecord?.status || null
-  const preMarkedHoliday = getPreMarkedHoliday(selectedDate)
+  const selectedMeta = getDateMetadata(selectedDate, sharedEvents)
+  const preMarkedHoliday = selectedMeta.effectiveHolidayName
 
   const handleDailyLog = async (status) => {
     const nextStatus = selectedStatus === status ? null : status
@@ -275,18 +278,22 @@ ${safeMsg}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => setShowSemesterModal(true)} leftIcon={<Sliders className="w-4 h-4" />}>
-              Sem Cap ({stats.totalSemesterDays})
-            </Button>
+            {isAdmin && (
+              <Button variant="outline" size="sm" onClick={() => setShowSemesterModal(true)} leftIcon={<Sliders className="w-4 h-4" />}>
+                Sem Cap ({stats.totalSemesterDays})
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={handleShareWhatsApp} leftIcon={<MessageCircle className="w-4 h-4 text-primary-600" />}>
               Share to WhatsApp
             </Button>
             <Button variant="outline" size="sm" onClick={() => setShowShareModal(true)} leftIcon={<Share2 className="w-4 h-4" />}>
               Card
             </Button>
-            <Button variant="ghost" size="sm" onClick={() => setShowResetModal(true)} leftIcon={<RotateCcw className="w-4 h-4" />}>
-              Reset Sem
-            </Button>
+            {isAdmin && (
+              <Button variant="ghost" size="sm" onClick={() => setShowResetModal(true)} leftIcon={<RotateCcw className="w-4 h-4" />}>
+                Reset Sem
+              </Button>
+            )}
           </div>
         </div>
       </Card>
@@ -360,7 +367,7 @@ ${safeMsg}
         />
       </div>
 
-      {/* 1-Tap Daily Check-In + Quick Sync from College Portal (Placed right after Present Streak for daily access) */}
+      {/* 1-Tap Daily Check-In + Quick Sync from College Portal (Right after Present Streak for easy daily access) */}
       <div className="grid lg:grid-cols-3 gap-4">
         {/* 1-Tap Daily Check-In */}
         <Card className="lg:col-span-2 p-0 overflow-hidden">
@@ -368,30 +375,33 @@ ${safeMsg}
             <div>
               <h3 className="font-semibold text-dark-900 dark:text-dark-100">1-Tap Daily Check-In</h3>
               <p className="text-xs text-dark-500 dark:text-dark-400">
-                Present (+1 Day), Absent (+1 Working Day), or College Holiday (No Change)
+                Strict day-based check-in: Present (+1), Absent (+1 Working Day), or College Holiday (No Change)
               </p>
             </div>
             <Badge variant="outline">{formatDate(selectedDate, { weekday: 'long', day: 'numeric', month: 'short' })}</Badge>
           </div>
 
           <div className="p-3 sm:p-4 space-y-4">
-            {/* Week Strip (7 equal columns so all days fit cleanly on mobile) */}
-            <div className="flex items-center gap-1 sm:gap-2">
-              <Button variant="ghost" size="sm" className="px-1.5 sm:px-2.5 flex-shrink-0" onClick={() => setWeekOffset(w => w - 1)} aria-label="Previous week">
+            {/* Week Strip */}
+            <div className="flex items-center justify-between gap-1 sm:gap-2">
+              <Button variant="ghost" size="sm" className="px-1.5 sm:px-2 flex-shrink-0" onClick={() => setWeekOffset(w => w - 1)} aria-label="Previous week">
                 <ChevronLeft className="w-4 h-4" />
               </Button>
-              <div className="grid grid-cols-7 gap-1 sm:gap-2 flex-1 min-w-0">
+              <div className="grid grid-cols-7 gap-1 sm:gap-1.5 flex-1 min-w-0 py-1">
                 {weekDates.map(date => {
                   const dObj = parseLocalDate(date)
                   const rec = dailyRecords.find(r => r.date === date)
-                  const holidayName = getPreMarkedHoliday(date)
+                  const meta = getDateMetadata(date, sharedEvents)
+                  const holidayName = meta.effectiveHolidayName
                   const dotColor = rec?.status === 'present'
                     ? 'bg-primary-400'
                     : rec?.status === 'absent'
-                    ? 'bg-danger-400'
-                    : (rec?.status === 'holiday' || holidayName)
-                    ? 'bg-info-400'
-                    : null
+                      ? 'bg-danger-400'
+                      : (rec?.status === 'holiday' || holidayName)
+                        ? 'bg-info-400'
+                        : meta.exams.length > 0
+                          ? 'bg-warning-400'
+                          : null
 
                   return (
                     <button
@@ -399,25 +409,25 @@ ${safeMsg}
                       type="button"
                       onClick={() => setSelectedDate(date)}
                       className={cn(
-                        'py-2 px-0.5 sm:px-1 rounded-xl flex flex-col items-center justify-center transition-all relative min-w-0 text-[10px] sm:text-xs font-medium',
+                        'w-full h-14 sm:h-16 rounded-xl flex flex-col items-center justify-center transition-all relative text-[11px] sm:text-xs font-medium px-0.5',
                         date === selectedDate
                           ? 'bg-primary-600 text-white shadow-lg shadow-primary-500/25'
                           : holidayName && !rec
-                          ? 'bg-info-50 dark:bg-info-900/20 text-info-700 dark:text-info-300 border border-info-200 dark:border-info-800'
-                          : isPastDate(date)
-                          ? 'bg-dark-100 dark:bg-dark-800 text-dark-600 dark:text-dark-400 hover:bg-primary-50 dark:hover:bg-primary-900/20'
-                          : 'bg-dark-50 dark:bg-dark-900 text-dark-400 dark:text-dark-500 hover:bg-primary-50 dark:hover:bg-primary-900/20'
+                            ? 'bg-info-50 dark:bg-info-900/20 text-info-700 dark:text-info-300 border border-info-200 dark:border-info-800'
+                            : isPastDate(date)
+                              ? 'bg-dark-100 dark:bg-dark-800 text-dark-600 dark:text-dark-400 hover:bg-primary-50 dark:hover:bg-primary-900/20'
+                              : 'bg-dark-50 dark:bg-dark-900 text-dark-400 dark:text-dark-500 hover:bg-primary-50 dark:hover:bg-primary-900/20'
                       )}
                       aria-pressed={date === selectedDate}
                     >
                       <span className="truncate">{dObj.toLocaleDateString('en-IN', { weekday: 'short' })}</span>
                       <span className="text-base sm:text-xl font-bold leading-tight">{dObj.getDate()}</span>
-                      <span className={cn('w-1.5 h-1.5 rounded-full mt-0.5', dotColor || 'bg-transparent')} />
+                      {dotColor && <span className={cn('w-1.5 h-1.5 rounded-full mt-0.5', dotColor)} />}
                     </button>
                   )
                 })}
               </div>
-              <Button variant="ghost" size="sm" className="px-1.5 sm:px-2.5 flex-shrink-0" onClick={() => setWeekOffset(w => w + 1)} aria-label="Next week">
+              <Button variant="ghost" size="sm" className="px-1.5 sm:px-2 flex-shrink-0" onClick={() => setWeekOffset(w => w + 1)} aria-label="Next week">
                 <ChevronRight className="w-4 h-4" />
               </Button>
             </div>
@@ -426,8 +436,27 @@ ${safeMsg}
               <div className="p-3 rounded-xl bg-info-50 dark:bg-info-900/20 border border-info-200 dark:border-info-800 flex items-center justify-between text-xs sm:text-sm text-info-800 dark:text-info-200">
                 <span className="flex items-center gap-2">
                   <Coffee className="w-4 h-4 flex-shrink-0" />
-                  <span>Pre-marked Holiday: <strong>{preMarkedHoliday}</strong> (excluded automatically)</span>
+                  <span>Holiday: <strong>{preMarkedHoliday}</strong> (excluded automatically unless you log attendance)</span>
                 </span>
+              </div>
+            )}
+
+            {selectedMeta.extraWorking && (
+              <div className="p-3 rounded-xl bg-primary-50 dark:bg-primary-900/20 border border-primary-200 dark:border-primary-800 flex items-center justify-between text-xs sm:text-sm text-primary-800 dark:text-primary-200">
+                <span>
+                  📅 Extra Working Day / Special Class: <strong>{selectedMeta.extraWorking.title || 'Special Class'}</strong>
+                </span>
+              </div>
+            )}
+
+            {selectedMeta.exams.length > 0 && (
+              <div className="p-3 rounded-xl bg-warning-50 dark:bg-warning-900/20 border border-warning-200 dark:border-warning-800 flex flex-wrap items-center gap-2 text-xs sm:text-sm text-warning-800 dark:text-warning-200">
+                <span>📝 Exam Scheduled:</span>
+                {selectedMeta.exams.map(ex => (
+                  <Badge key={ex.id} variant="warning">
+                    {ex.examType ? `${ex.examType}: ` : ''}{ex.subject || ex.title}
+                  </Badge>
+                ))}
               </div>
             )}
 
@@ -486,7 +515,7 @@ ${safeMsg}
         </Card>
 
         {/* Quick Sync Input from College Portal */}
-        <Card className="p-4 sm:p-5 flex flex-col justify-between">
+        <Card className="p-5 flex flex-col justify-between">
           <div>
             <div className="flex items-center gap-2 mb-1">
               <RefreshCw className="w-4 h-4 text-primary-600 dark:text-primary-400" />
@@ -524,15 +553,15 @@ ${safeMsg}
       {/* Semester 70/93 Progress Bar + Live Tomorrow's Impact Card */}
       <div className="grid lg:grid-cols-2 gap-4">
         {/* Live Tomorrow's Impact Card */}
-        <Card className="p-4 sm:p-5">
-          <div className="flex items-start sm:items-center justify-between gap-2 flex-wrap mb-4">
+        <Card className="p-5">
+          <div className="flex items-start sm:items-center justify-between flex-wrap gap-2 mb-4">
             <div>
               <h3 className="font-semibold text-dark-900 dark:text-dark-100">Live "Tomorrow's Impact"</h3>
               <p className="text-xs text-dark-500 dark:text-dark-400">
                 Real-time +1% / -3% effect on your {stats.presentDays}/{stats.workingDays} record
               </p>
             </div>
-            <StatusBadge percentage={stats.percentage} compact />
+            <StatusBadge percentage={stats.percentage} />
           </div>
 
           <div className="grid sm:grid-cols-2 gap-3">
@@ -569,13 +598,13 @@ ${safeMsg}
         </Card>
 
         {/* Semester Cap 70/93 Progress + 75% Safe-Zone / Recovery */}
-        <Card className="p-4 sm:p-5 flex flex-col justify-between gap-4">
+        <Card className="p-5 flex flex-col justify-between gap-4">
           <div>
-            <div className="flex items-center justify-between mb-2 gap-2">
+            <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
               <h3 className="font-semibold text-dark-900 dark:text-dark-100">
                 Semester Cap Progress ({stats.totalSemesterDays} Days)
               </h3>
-              <span className="text-sm font-bold text-primary-600 dark:text-primary-400 whitespace-nowrap">
+              <span className="text-sm font-bold text-primary-600 dark:text-primary-400">
                 {stats.presentDays} / {stats.minDaysNeeded} min days
               </span>
             </div>
@@ -596,7 +625,7 @@ ${safeMsg}
                   <strong>{stats.safeLeaves} consecutive leave{stats.safeLeaves === 1 ? '' : 's'}</strong> and stay at 75%.
                 </p>
               </div>
-              <Button variant="outline" size="sm" className="flex-shrink-0" onClick={() => setShowSimulator(true)}>
+              <Button variant="outline" size="sm" onClick={() => setShowSimulator(true)} className="flex-shrink-0">
                 Simulate
               </Button>
             </div>
@@ -609,7 +638,7 @@ ${safeMsg}
                   <strong>{stats.recoveryDays} working day{stats.recoveryDays === 1 ? '' : 's'}</strong> continuously to reach 75%.
                 </p>
               </div>
-              <Button variant="danger" size="sm" className="flex-shrink-0" onClick={() => setShowSimulator(true)}>
+              <Button variant="danger" size="sm" onClick={() => setShowSimulator(true)} className="flex-shrink-0">
                 Plan
               </Button>
             </div>
@@ -656,35 +685,40 @@ ${safeMsg}
         </div>
       </Card>
 
-      {/* Semester Cap Modal */}
-      <Modal
-        isOpen={showSemesterModal}
-        onClose={() => setShowSemesterModal(false)}
-        title="Semester Cap Settings"
-      >
-        <form onSubmit={handleSaveSemester} className="space-y-4">
-          <Input
-            label="Semester Name"
-            value={semForm.semesterName}
-            onChange={(e) => setSemForm(prev => ({ ...prev, semesterName: e.target.value }))}
-            placeholder="e.g., Sem 6 (2026–27)"
-            autoFocus
-          />
-          <Input
-            label="Total Working Days in Semester"
-            type="number"
-            min="1"
-            max="365"
-            value={semForm.totalDays}
-            onChange={(e) => setSemForm(prev => ({ ...prev, totalDays: e.target.value }))}
-            hint={`Pre-configured default: 93 days (75% min = ${Math.ceil((parseInt(semForm.totalDays, 10) || 93) * 0.75)} days)`}
-          />
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="ghost" onClick={() => setShowSemesterModal(false)}>Cancel</Button>
-            <Button type="submit" loading={savingAction}>Save Cap</Button>
-          </div>
-        </form>
-      </Modal>
+      {/* Admin Controls — Mark Attendance for Friend */}
+      {isAdmin && <AdminFriendAttendancePanel />}
+
+      {/* Semester Cap Modal (Admin Only) */}
+      {isAdmin && (
+        <Modal
+          isOpen={showSemesterModal}
+          onClose={() => setShowSemesterModal(false)}
+          title="Semester Cap Settings (Global)"
+        >
+          <form onSubmit={handleSaveSemester} className="space-y-4">
+            <Input
+              label="Semester Title"
+              value={semForm.semesterName}
+              onChange={(e) => setSemForm(prev => ({ ...prev, semesterName: e.target.value }))}
+              placeholder="e.g., III Year - II Sem"
+              autoFocus
+            />
+            <Input
+              label="Total Working Days Cap"
+              type="number"
+              min="1"
+              max="365"
+              value={semForm.totalDays}
+              onChange={(e) => setSemForm(prev => ({ ...prev, totalDays: e.target.value }))}
+              hint={`Syncs across all users in real time (75% min = ${Math.ceil((parseInt(semForm.totalDays, 10) || 93) * 0.75)} days)`}
+            />
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="ghost" onClick={() => setShowSemesterModal(false)}>Cancel</Button>
+              <Button type="submit" loading={savingAction}>Save Global Cap</Button>
+            </div>
+          </form>
+        </Modal>
+      )}
 
       {/* What-If Simulator Modal */}
       <Modal

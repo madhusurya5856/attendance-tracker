@@ -7,10 +7,11 @@
 export const ATTENDANCE_THRESHOLD = 0.75
 
 export const DEFAULT_SEMESTER_CONFIG = {
-  semesterName: 'Current Semester',
+  semesterName: 'III Year - II Sem',
   totalDays: 93,
   baseWorkingDays: 0,
-  basePresentDays: 0
+  basePresentDays: 0,
+  events: []
 }
 
 /**
@@ -80,6 +81,34 @@ export function getPreMarkedHoliday(dateStr) {
 }
 
 /**
+ * Resolve date metadata combining pre-marked holidays and global Admin calendar overrides
+ * @param {string} dateStr - YYYY-MM-DD
+ * @param {Array} sharedEvents - Global config/semester.events array
+ */
+export function getDateMetadata(dateStr, sharedEvents = []) {
+  const preHoliday = getPreMarkedHoliday(dateStr)
+  const dayEvents = (sharedEvents || []).filter(e => e && e.date === dateStr)
+  const extraWorking = dayEvents.find(e => e.type === 'extra_working') || null
+  const declaredHoliday = dayEvents.find(e => e.type === 'holiday') || null
+  const exams = dayEvents.filter(e => e.type === 'exam')
+
+  // Extra working day overrides pre-marked Sunday/2nd Sat; declared holiday marks date as holiday
+  const effectiveHolidayName = declaredHoliday
+    ? (declaredHoliday.title || 'Declared Holiday')
+    : extraWorking
+    ? null
+    : preHoliday
+
+  return {
+    preHoliday,
+    extraWorking,
+    declaredHoliday,
+    exams,
+    effectiveHolidayName
+  }
+}
+
+/**
  * Round to 2 decimal places
  */
 export function round2(val) {
@@ -129,7 +158,8 @@ export function calculateRecoveryDays(presentDays, workingDays) {
  */
 export function calculateDayBasedStats(dailyRecords = [], semesterConfig = {}) {
   const config = { ...DEFAULT_SEMESTER_CONFIG, ...semesterConfig }
-  const totalSemesterDays = Math.max(1, Number(config.totalDays) || 93)
+  const extraWorkingDays = (config.events || []).filter(e => e && e.type === 'extra_working').length
+  const totalSemesterDays = Math.max(1, (Number(config.totalDays) || 93) + extraWorkingDays)
   const baseW = Math.max(0, Number(config.baseWorkingDays) || 0)
   const baseP = Math.max(0, Math.min(baseW, Number(config.basePresentDays) || 0))
 

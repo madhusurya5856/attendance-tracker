@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { useAuth } from '../contexts/AuthContext'
 import { useAttendance } from '../contexts/AttendanceContext'
 import { useToast } from '../contexts/ToastContext'
 import { Card } from '../components/ui/Card'
@@ -6,14 +7,29 @@ import { Button } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Modal } from '../components/ui/Modal'
 import { Badge, StatusBadge } from '../components/ui/Badge'
-import { ProgressBar, ProgressRing } from '../components/ui/ProgressRing'
+import { ProgressRing } from '../components/ui/ProgressRing'
 import { Skeleton } from '../components/ui/LoadingScreen'
-import { Calendar, Trash2, RotateCcw, ChevronLeft, ChevronRight, CheckCircle, XCircle, Coffee } from 'lucide-react'
+import { Calendar, Trash2, RotateCcw, ChevronLeft, ChevronRight, CheckCircle, XCircle, Coffee, Plus, BookOpen } from 'lucide-react'
 import { cn, formatDate, getMonthDates, parseLocalDate, toLocalDateString } from '../lib/utils'
-import { getPreMarkedHoliday } from '../lib/attendance'
+import { getDateMetadata } from '../lib/attendance'
+
+const EXAM_TYPES = ['I Mid', 'II Mid', 'Practicals', 'Sem End Exams']
 
 export function HistoryPage() {
-  const { semesterHistory, dailyRecords, loading, archiveSemester, resetSemester, logDailyAttendance, getOverallStats } = useAttendance()
+  const { isAdmin } = useAuth()
+  const {
+    semesterHistory,
+    dailyRecords,
+    sharedEvents,
+    loading,
+    archiveSemester,
+    resetSemester,
+    deleteArchivedSemester,
+    addCalendarEvent,
+    deleteCalendarEvent,
+    logDailyAttendance,
+    getOverallStats
+  } = useAttendance()
   const { success: toastSuccess, error: toastError } = useToast()
 
   const [viewMode, setViewMode] = useState('calendar') // 'calendar', 'semesters'
@@ -21,8 +37,18 @@ export function HistoryPage() {
   const [calendarMonth, setCalendarMonth] = useState(new Date())
   const [selectedCalDate, setSelectedCalDate] = useState(null)
   const [showArchiveModal, setShowArchiveModal] = useState(false)
+  const [showEventModal, setShowEventModal] = useState(false)
   const [archiveName, setArchiveName] = useState('')
   const [archiving, setArchiving] = useState(false)
+  const [deleteConfirmId, setDeleteConfirmId] = useState(null)
+
+  const [eventForm, setEventForm] = useState({
+    date: toLocalDateString(new Date()),
+    type: 'exam', // 'extra_working' | 'holiday' | 'exam'
+    title: '',
+    subject: '',
+    examType: 'I Mid'
+  })
 
   const overallStats = getOverallStats()
   const currentPercentage = overallStats.percentage
@@ -66,18 +92,91 @@ export function HistoryPage() {
     }
   }
 
+  const handleDeleteArchived = async () => {
+    if (!deleteConfirmId) return
+    setArchiving(true)
+    const res = await deleteArchivedSemester(deleteConfirmId)
+    setArchiving(false)
+    if (res.success) {
+      toastSuccess('Archived semester deleted')
+      if (selectedSemester?.id === deleteConfirmId) setSelectedSemester(null)
+      setDeleteConfirmId(null)
+    } else {
+      toastError(res.error)
+    }
+  }
+
+  const handleAddSharedEvent = async (e) => {
+    e.preventDefault()
+    if (!eventForm.date) {
+      toastError('Select a date')
+      return
+    }
+    if (eventForm.type === 'exam' && !eventForm.subject.trim() && !eventForm.title.trim()) {
+      toastError('Enter subject name for exam')
+      return
+    }
+
+    const title = eventForm.type === 'exam'
+      ? `${eventForm.examType}: ${eventForm.subject.trim() || eventForm.title.trim()}`
+      : eventForm.title.trim() || (eventForm.type === 'extra_working' ? 'Special Class' : 'Declared Holiday')
+
+    setArchiving(true)
+    const res = await addCalendarEvent({
+      date: eventForm.date,
+      type: eventForm.type,
+      title,
+      subject: eventForm.subject.trim(),
+      examType: eventForm.type === 'exam' ? eventForm.examType : ''
+    })
+    setArchiving(false)
+
+    if (res.success) {
+      toastSuccess('Shared calendar updated for all members!')
+      setShowEventModal(false)
+      setEventForm({
+        date: toLocalDateString(new Date()),
+        type: 'exam',
+        title: '',
+        subject: '',
+        examType: 'I Mid'
+      })
+    } else {
+      toastError(res.error)
+    }
+  }
+
+  const handleDeleteSharedEvent = async (eventId) => {
+    const res = await deleteCalendarEvent(eventId)
+    if (res.success) {
+      toastSuccess('Calendar event removed')
+    } else {
+      toastError(res.error)
+    }
+  }
+
   const getDayInfo = (date) => {
     const record = dailyRecords.find(r => r.date === date)
-    const preHoliday = getPreMarkedHoliday(date)
-    if (record?.status === 'present') return { status: 'present', holiday: preHoliday }
-    if (record?.status === 'absent') return { status: 'absent', holiday: preHoliday }
-    if (record?.status === 'holiday' || preHoliday) return { status: 'holiday', holiday: preHoliday || 'College Holiday' }
-    return { status: null, holiday: null }
+    const meta = getDateMetadata(date, sharedEvents)
+
+    let status = null
+    if (record?.status === 'present') status = 'present'
+    else if (record?.status === 'absent') status = 'absent'
+    else if (record?.status === 'holiday' || meta.effectiveHolidayName) status = 'holiday'
+
+    return {
+      status,
+      holiday: meta.effectiveHolidayName,
+      extraWorking: meta.extraWorking,
+      exams: meta.exams
+    }
   }
 
   const monthDates = getMonthDates(calendarMonth.getFullYear(), calendarMonth.getMonth())
   const firstDayOfMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1).getDay()
   const adjustedFirstDay = firstDayOfMonth === 0 ? 6 : firstDayOfMonth - 1
+
+  const sortedEvents = [...sharedEvents].sort((a, b) => (a.date || '').localeCompare(b.date || ''))
 
   if (loading) {
     return (
@@ -92,14 +191,23 @@ export function HistoryPage() {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-dark-900 dark:text-dark-100">Holiday Calendar & History</h1>
+          <h1 className="text-2xl font-bold text-dark-900 dark:text-dark-100">Holiday & Exam Calendar</h1>
           <p className="text-dark-600 dark:text-dark-400">
-            Pre-marked Sundays, 2nd Saturdays, Pongal (Jan 10–16, 2027), and public holidays excluded automatically
+            Sundays, 2nd Saturdays, Pongal (Jan 10–16, 2027), public holidays & shared schedule
           </p>
         </div>
-        <Button onClick={() => setShowArchiveModal(true)} leftIcon={<RotateCcw className="w-4 h-4" />} variant="outline">
-          Semester Reset
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {isAdmin && (
+            <Button onClick={() => setShowEventModal(true)} leftIcon={<Plus className="w-4 h-4" />}>
+              Add Event / Exam
+            </Button>
+          )}
+          {isAdmin && (
+            <Button onClick={() => setShowArchiveModal(true)} leftIcon={<RotateCcw className="w-4 h-4" />} variant="outline">
+              Semester Reset
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Current Semester Overview */}
@@ -131,7 +239,7 @@ export function HistoryPage() {
       {/* View Tabs */}
       <div className="flex gap-2 bg-dark-100 dark:bg-dark-800 p-1 rounded-xl w-fit">
         {[
-          { id: 'calendar', label: 'Holiday Calendar', icon: Calendar },
+          { id: 'calendar', label: 'Holiday & Exam Calendar', icon: Calendar },
           { id: 'semesters', label: 'Archived Semesters', icon: RotateCcw }
         ].map(tab => {
           const Icon = tab.icon
@@ -156,122 +264,214 @@ export function HistoryPage() {
 
       {/* Calendar View */}
       {viewMode === 'calendar' && (
-        <Card className="p-4 sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-            <div className="flex items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setCalendarMonth(d => new Date(d.getFullYear(), d.getMonth() - 1))} aria-label="Previous month">
-                <ChevronLeft className="w-4 h-4" />
-              </Button>
-              <h3 className="font-semibold text-lg text-dark-900 dark:text-dark-100 min-w-[160px] text-center">
-                {calendarMonth.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}
-              </h3>
-              <Button variant="ghost" size="sm" onClick={() => setCalendarMonth(d => new Date(d.getFullYear(), d.getMonth() + 1))} aria-label="Next month">
-                <ChevronRight className="w-4 h-4" />
-              </Button>
-            </div>
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={() => setCalendarMonth(new Date())}>
-                Today
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => setCalendarMonth(new Date(2027, 0, 1))}>
-                Pongal (Jan 2027)
-              </Button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-7 gap-1.5 mb-2">
-            {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
-              <div key={day} className="text-center text-xs font-semibold text-dark-500 dark:text-dark-400 py-2">
-                {day}
+        <div className="space-y-6">
+          <Card className="p-4 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+              <div className="flex items-center gap-2">
+                <Button variant="ghost" size="sm" onClick={() => setCalendarMonth(d => new Date(d.getFullYear(), d.getMonth() - 1))} aria-label="Previous month">
+                  <ChevronLeft className="w-4 h-4" />
+                </Button>
+                <h3 className="font-semibold text-lg text-dark-900 dark:text-dark-100 min-w-[160px] text-center">
+                  {calendarMonth.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}
+                </h3>
+                <Button variant="ghost" size="sm" onClick={() => setCalendarMonth(d => new Date(d.getFullYear(), d.getMonth() + 1))} aria-label="Next month">
+                  <ChevronRight className="w-4 h-4" />
+                </Button>
               </div>
-            ))}
-          </div>
+              <div className="flex gap-2">
+                <Button variant="outline" size="sm" onClick={() => setCalendarMonth(new Date())}>
+                  Today
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => setCalendarMonth(new Date(2027, 0, 1))}>
+                  Pongal (Jan 2027)
+                </Button>
+              </div>
+            </div>
 
-          <div className="grid grid-cols-7 gap-1.5">
-            {Array.from({ length: adjustedFirstDay }, (_, i) => (
-              <div key={i} className="min-h-[64px]" />
-            ))}
+            <div className="grid grid-cols-7 gap-1.5 mb-2">
+              {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(day => (
+                <div key={day} className="text-center text-xs font-semibold text-dark-500 dark:text-dark-400 py-2">
+                  {day}
+                </div>
+              ))}
+            </div>
 
-            {monthDates.map(date => {
-              const { status, holiday } = getDayInfo(date)
-              const isToday = toLocalDateString(new Date()) === date
-              const isSelected = selectedCalDate === date
+            <div className="grid grid-cols-7 gap-1.5">
+              {Array.from({ length: adjustedFirstDay }, (_, i) => (
+                <div key={i} className="min-h-[64px]" />
+              ))}
 
+              {monthDates.map(date => {
+                const { status, holiday, extraWorking, exams } = getDayInfo(date)
+                const isToday = toLocalDateString(new Date()) === date
+                const isSelected = selectedCalDate === date
+
+                return (
+                  <button
+                    key={date}
+                    type="button"
+                    onClick={() => setSelectedCalDate(isSelected ? null : date)}
+                    className={cn(
+                      'min-h-[64px] p-1.5 relative rounded-xl transition-all border text-left flex flex-col justify-between',
+                      status === 'present' && 'bg-primary-100 dark:bg-primary-900/30 border-primary-300 dark:border-primary-800 text-primary-900 dark:text-primary-100',
+                      status === 'absent' && 'bg-danger-100 dark:bg-danger-900/30 border-danger-300 dark:border-danger-800 text-danger-900 dark:text-danger-100',
+                      status === 'holiday' && 'bg-info-50 dark:bg-info-900/20 border-info-200 dark:border-info-800 text-info-800 dark:text-info-200',
+                      status === null && exams.length > 0 && 'bg-warning-50 dark:bg-warning-900/20 border-warning-300 dark:border-warning-700 text-warning-900 dark:text-warning-100',
+                      status === null && exams.length === 0 && 'bg-dark-50 dark:bg-dark-800/60 border-dark-100 dark:border-dark-700 text-dark-700 dark:text-dark-300 hover:border-primary-400',
+                      isToday && 'ring-2 ring-primary-500',
+                      isSelected && 'ring-2 ring-warning-400'
+                    )}
+                    aria-label={`${formatDate(date)}: ${holiday || status || 'Not logged'}`}
+                  >
+                    <div className="flex items-center justify-between w-full">
+                      <span className="text-sm font-bold">{parseLocalDate(date).getDate()}</span>
+                      <div className="flex items-center gap-0.5">
+                        {exams.length > 0 && <span className="w-2 h-2 rounded-full bg-warning-500" title="Exam" />}
+                        {extraWorking && <span className="w-2 h-2 rounded-full bg-primary-400" title="Extra Working Day" />}
+                        {status === 'present' && <span className="w-2 h-2 rounded-full bg-primary-500" />}
+                        {status === 'absent' && <span className="w-2 h-2 rounded-full bg-danger-500" />}
+                        {status === 'holiday' && <span className="w-2 h-2 rounded-full bg-info-500" />}
+                      </div>
+                    </div>
+                    <div className="w-full space-y-0.5">
+                      {exams.length > 0 && (
+                        <span className="block text-[9px] leading-tight font-semibold truncate text-warning-700 dark:text-warning-300">
+                          📝 {exams[0].subject || exams[0].title}
+                        </span>
+                      )}
+                      {extraWorking && (
+                        <span className="block text-[9px] leading-tight font-semibold truncate text-primary-700 dark:text-primary-300">
+                          +Extra Day
+                        </span>
+                      )}
+                      {holiday && !extraWorking && (
+                        <span className="block text-[10px] leading-tight font-medium truncate opacity-80">
+                          {holiday}
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+
+            {/* Selected Date Action Bar */}
+            {selectedCalDate && (() => {
+              const meta = getDateMetadata(selectedCalDate, sharedEvents)
               return (
-                <button
-                  key={date}
-                  type="button"
-                  onClick={() => setSelectedCalDate(isSelected ? null : date)}
-                  className={cn(
-                    'min-h-[64px] p-1.5 relative rounded-xl transition-all border text-left flex flex-col justify-between',
-                    status === 'present' && 'bg-primary-100 dark:bg-primary-900/30 border-primary-300 dark:border-primary-800 text-primary-900 dark:text-primary-100',
-                    status === 'absent' && 'bg-danger-100 dark:bg-danger-900/30 border-danger-300 dark:border-danger-800 text-danger-900 dark:text-danger-100',
-                    status === 'holiday' && 'bg-info-50 dark:bg-info-900/20 border-info-200 dark:border-info-800 text-info-800 dark:text-info-200',
-                    status === null && 'bg-dark-50 dark:bg-dark-800/60 border-dark-100 dark:border-dark-700 text-dark-700 dark:text-dark-300 hover:border-primary-400',
-                    isToday && 'ring-2 ring-primary-500',
-                    isSelected && 'ring-2 ring-warning-400'
-                  )}
-                  aria-label={`${formatDate(date)}: ${holiday || status || 'Not logged'}`}
-                >
-                  <div className="flex items-center justify-between w-full">
-                    <span className="text-sm font-bold">{parseLocalDate(date).getDate()}</span>
-                    {status === 'present' && <span className="w-2 h-2 rounded-full bg-primary-500" />}
-                    {status === 'absent' && <span className="w-2 h-2 rounded-full bg-danger-500" />}
-                    {status === 'holiday' && <span className="w-2 h-2 rounded-full bg-info-500" />}
+                <div className="mt-4 p-4 rounded-xl bg-dark-50 dark:bg-dark-800 border border-dark-200 dark:border-dark-700 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-dark-900 dark:text-dark-100">
+                      {formatDate(selectedCalDate, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
+                    </p>
+                    {meta.effectiveHolidayName && (
+                      <p className="text-xs text-info-600 dark:text-info-400">
+                        Holiday: {meta.effectiveHolidayName}
+                      </p>
+                    )}
+                    {meta.extraWorking && (
+                      <p className="text-xs text-primary-600 dark:text-primary-400">
+                        Extra Working Day: {meta.extraWorking.title || 'Special Class'}
+                      </p>
+                    )}
+                    {meta.exams.length > 0 && (
+                      <p className="text-xs text-warning-600 dark:text-warning-400">
+                        Exams: {meta.exams.map(e => e.title).join(', ')}
+                      </p>
+                    )}
                   </div>
-                  {holiday && (
-                    <span className="text-[10px] leading-tight font-medium truncate w-full opacity-80">
-                      {holiday}
-                    </span>
-                  )}
-                </button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" onClick={() => handleCalendarAction(selectedCalDate, 'present')} leftIcon={<CheckCircle className="w-4 h-4" />}>
+                      Present
+                    </Button>
+                    <Button size="sm" variant="danger" onClick={() => handleCalendarAction(selectedCalDate, 'absent')} leftIcon={<XCircle className="w-4 h-4" />}>
+                      Absent
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => handleCalendarAction(selectedCalDate, 'holiday')} leftIcon={<Coffee className="w-4 h-4" />}>
+                      Holiday
+                    </Button>
+                  </div>
+                </div>
               )
-            })}
-          </div>
+            })()}
 
-          {/* Selected Date Action Bar */}
-          {selectedCalDate && (
-            <div className="mt-4 p-4 rounded-xl bg-dark-50 dark:bg-dark-800 border border-dark-200 dark:border-dark-700 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-              <div>
-                <p className="font-semibold text-dark-900 dark:text-dark-100">
-                  {formatDate(selectedCalDate, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
-                </p>
-                {getPreMarkedHoliday(selectedCalDate) && (
-                  <p className="text-xs text-info-600 dark:text-info-400">
-                    Pre-marked Holiday: {getPreMarkedHoliday(selectedCalDate)}
-                  </p>
-                )}
+            {/* Legend */}
+            <div className="flex flex-wrap gap-4 mt-6 pt-4 border-t border-dark-100 dark:border-dark-800">
+              <div className="flex items-center gap-2 text-sm text-dark-600 dark:text-dark-400">
+                <div className="w-4 h-4 rounded bg-primary-200 dark:bg-primary-900/40" />
+                Present (+1 Day)
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => handleCalendarAction(selectedCalDate, 'present')} leftIcon={<CheckCircle className="w-4 h-4" />}>
-                  Present
-                </Button>
-                <Button size="sm" variant="danger" onClick={() => handleCalendarAction(selectedCalDate, 'absent')} leftIcon={<XCircle className="w-4 h-4" />}>
-                  Absent
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => handleCalendarAction(selectedCalDate, 'holiday')} leftIcon={<Coffee className="w-4 h-4" />}>
-                  Holiday
-                </Button>
+              <div className="flex items-center gap-2 text-sm text-dark-600 dark:text-dark-400">
+                <div className="w-4 h-4 rounded bg-danger-200 dark:bg-danger-900/40" />
+                Absent (+1 Working Day)
+              </div>
+              <div className="flex items-center gap-2 text-sm text-dark-600 dark:text-dark-400">
+                <div className="w-4 h-4 rounded bg-info-100 dark:bg-info-900/30 border border-info-300 dark:border-info-700" />
+                Holiday (Excluded)
+              </div>
+              <div className="flex items-center gap-2 text-sm text-dark-600 dark:text-dark-400">
+                <div className="w-4 h-4 rounded bg-warning-100 dark:bg-warning-900/30 border border-warning-400" />
+                Exam / Special Class
               </div>
             </div>
-          )}
+          </Card>
 
-          {/* Legend */}
-          <div className="flex flex-wrap gap-4 mt-6 pt-4 border-t border-dark-100 dark:border-dark-800">
-            <div className="flex items-center gap-2 text-sm text-dark-600 dark:text-dark-400">
-              <div className="w-4 h-4 rounded bg-primary-200 dark:bg-primary-900/40" />
-              Present (+1 Day)
+          {/* Shared Exam Schedule, Extra Classes & Declared Holidays */}
+          <Card className="overflow-hidden">
+            <div className="p-4 border-b border-dark-100 dark:border-dark-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <BookOpen className="w-5 h-5 text-primary-600 dark:text-primary-400" />
+                <h3 className="font-semibold text-dark-900 dark:text-dark-100">
+                  Shared Exam Schedule & Calendar Overrides
+                </h3>
+              </div>
+              {isAdmin && (
+                <Button size="sm" variant="outline" onClick={() => setShowEventModal(true)} leftIcon={<Plus className="w-4 h-4" />}>
+                  Add
+                </Button>
+              )}
             </div>
-            <div className="flex items-center gap-2 text-sm text-dark-600 dark:text-dark-400">
-              <div className="w-4 h-4 rounded bg-danger-200 dark:bg-danger-900/40" />
-              Absent (+1 Working Day)
-            </div>
-            <div className="flex items-center gap-2 text-sm text-dark-600 dark:text-dark-400">
-              <div className="w-4 h-4 rounded bg-info-100 dark:bg-info-900/30 border border-info-300 dark:border-info-700" />
-              Pre-marked / College Holiday (Excluded)
-            </div>
-          </div>
-        </Card>
+
+            {sortedEvents.length === 0 ? (
+              <div className="p-6 text-center text-sm text-dark-500 dark:text-dark-400">
+                No exams, extra working days, or declared holidays added yet.
+              </div>
+            ) : (
+              <div className="divide-y divide-dark-100 dark:divide-dark-800">
+                {sortedEvents.map(ev => (
+                  <div key={ev.id} className="p-3 sm:p-4 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <Badge
+                        variant={ev.type === 'exam' ? 'warning' : ev.type === 'extra_working' ? 'success' : 'info'}
+                      >
+                        {ev.type === 'exam' ? (ev.examType || 'Exam') : ev.type === 'extra_working' ? 'Extra Working Day' : 'Holiday'}
+                      </Badge>
+                      <div className="min-w-0">
+                        <p className="font-medium text-sm text-dark-900 dark:text-dark-100 truncate">
+                          {ev.subject || ev.title}
+                        </p>
+                        <p className="text-xs text-dark-500 dark:text-dark-400">
+                          {formatDate(ev.date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
+                        </p>
+                      </div>
+                    </div>
+
+                    {isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSharedEvent(ev.id)}
+                        className="p-2 rounded-xl text-danger-500 hover:bg-danger-50 dark:hover:bg-danger-900/20"
+                        aria-label="Delete event"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
+        </div>
       )}
 
       {/* Semesters View */}
@@ -284,7 +484,7 @@ export function HistoryPage() {
               </div>
               <h3 className="text-lg font-semibold text-dark-900 dark:text-dark-100 mb-2">No Archived Semesters</h3>
               <p className="text-dark-600 dark:text-dark-400 mb-4">
-                Use "Semester Reset" at the end of your semester to save a snapshot here.
+                Archived semester snapshots from Admin resets will appear here.
               </p>
             </Card>
           ) : (
@@ -292,76 +492,179 @@ export function HistoryPage() {
               <SemesterCard
                 key={semester.id}
                 semester={semester}
+                isAdmin={isAdmin}
                 onView={() => setSelectedSemester(semester)}
+                onDelete={() => setDeleteConfirmId(semester.id)}
               />
             ))
           )}
         </div>
       )}
 
-      {/* Archive & Reset Modal */}
-      <Modal
-        isOpen={showArchiveModal}
-        onClose={() => setShowArchiveModal(false)}
-        title="Semester Reset"
-      >
-        <div className="space-y-4">
-          <p className="text-dark-600 dark:text-dark-400 text-sm">
-            Archive your current semester ({overallStats.presentDays}/{overallStats.workingDays} days, {currentPercentage.toFixed(2)}%) to history and reset counters to 0 for a new semester.
-          </p>
-          <Input
-            label="Semester Name (Optional)"
-            value={archiveName}
-            onChange={(e) => setArchiveName(e.target.value)}
-            placeholder="e.g., Sem 6 (2026–27)"
-            hint="Leave empty to auto-generate name"
-          />
-          <div className="p-3 rounded-xl bg-danger-50 dark:bg-danger-900/20 border border-danger-200 dark:border-danger-800">
-            <p className="text-sm text-danger-700 dark:text-danger-300 flex items-center gap-2">
-              <Trash2 className="w-4 h-4" />
-              Current daily logs and synced counters will be cleared.
+      {/* Admin Add Shared Calendar Event / Exam Modal */}
+      {isAdmin && (
+        <Modal
+          isOpen={showEventModal}
+          onClose={() => setShowEventModal(false)}
+          title="Add Calendar Event / Exam"
+        >
+          <form onSubmit={handleAddSharedEvent} className="space-y-4">
+            <Input
+              label="Event Type"
+              as="select"
+              value={eventForm.type}
+              onChange={(e) => setEventForm(prev => ({ ...prev, type: e.target.value }))}
+              options={[
+                { value: 'exam', label: 'Exam Schedule (I Mid, II Mid, Practicals, Sem End)' },
+                { value: 'extra_working', label: 'Extra Working Day / Special Class (+1 Sem Day)' },
+                { value: 'holiday', label: 'Declared Holiday (Excluded from Working Days)' }
+              ]}
+            />
+
+            <Input
+              label="Date"
+              type="date"
+              value={eventForm.date}
+              onChange={(e) => setEventForm(prev => ({ ...prev, date: e.target.value }))}
+            />
+
+            {eventForm.type === 'exam' ? (
+              <>
+                <Input
+                  label="Exam Category"
+                  as="select"
+                  value={eventForm.examType}
+                  onChange={(e) => setEventForm(prev => ({ ...prev, examType: e.target.value }))}
+                  options={EXAM_TYPES.map(t => ({ value: t, label: t }))}
+                />
+                <Input
+                  label="Subject Name"
+                  value={eventForm.subject}
+                  onChange={(e) => setEventForm(prev => ({ ...prev, subject: e.target.value }))}
+                  placeholder="e.g., Deep Learning (DL)"
+                />
+              </>
+            ) : (
+              <Input
+                label="Title / Reason"
+                value={eventForm.title}
+                onChange={(e) => setEventForm(prev => ({ ...prev, title: e.target.value }))}
+                placeholder={eventForm.type === 'extra_working' ? 'e.g., Saturday Extra Lab' : 'e.g., Rain Holiday'}
+              />
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="ghost" onClick={() => setShowEventModal(false)}>Cancel</Button>
+              <Button type="submit" loading={archiving}>Save to All Calendars</Button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Archive & Reset Modal (Admin Only) */}
+      {isAdmin && (
+        <Modal
+          isOpen={showArchiveModal}
+          onClose={() => setShowArchiveModal(false)}
+          title="Semester Reset (Admin)"
+        >
+          <div className="space-y-4">
+            <p className="text-dark-600 dark:text-dark-400 text-sm">
+              Archive your current semester ({overallStats.presentDays}/{overallStats.workingDays} days, {currentPercentage.toFixed(2)}%) to history and reset counters to 0 for a new semester.
             </p>
+            <Input
+              label="Semester Name (Optional)"
+              value={archiveName}
+              onChange={(e) => setArchiveName(e.target.value)}
+              placeholder="e.g., III Year - II Sem"
+              hint="Leave empty to auto-generate name"
+            />
+            <div className="p-3 rounded-xl bg-danger-50 dark:bg-danger-900/20 border border-danger-200 dark:border-danger-800">
+              <p className="text-sm text-danger-700 dark:text-danger-300 flex items-center gap-2">
+                <Trash2 className="w-4 h-4" />
+                Current daily logs and synced counters will be cleared.
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <Button variant="ghost" onClick={() => setShowArchiveModal(false)}>Cancel</Button>
+              <Button variant="outline" onClick={handleQuickResetOnly} loading={archiving}>
+                Reset Without Saving
+              </Button>
+              <Button variant="danger" onClick={handleArchiveAndReset} loading={archiving}>
+                Archive & Reset
+              </Button>
+            </div>
           </div>
-          <div className="flex flex-wrap justify-end gap-2 pt-2">
-            <Button variant="ghost" onClick={() => setShowArchiveModal(false)}>Cancel</Button>
-            <Button variant="outline" onClick={handleQuickResetOnly} loading={archiving}>
-              Reset Without Saving
-            </Button>
-            <Button variant="danger" onClick={handleArchiveAndReset} loading={archiving}>
-              Archive & Reset
-            </Button>
-          </div>
-        </div>
-      </Modal>
+        </Modal>
+      )}
 
       {/* Semester Detail Modal */}
       {selectedSemester && (
         <SemesterDetailModal
           semester={selectedSemester}
+          isAdmin={isAdmin}
           onClose={() => setSelectedSemester(null)}
+          onDelete={() => setDeleteConfirmId(selectedSemester.id)}
         />
+      )}
+
+      {/* Delete Archived Semester Confirm Modal (Admin Only) */}
+      {isAdmin && (
+        <Modal
+          isOpen={!!deleteConfirmId}
+          onClose={() => setDeleteConfirmId(null)}
+          title="Delete Archived Semester"
+        >
+          <div className="space-y-4">
+            <p className="text-sm text-dark-600 dark:text-dark-400">
+              Are you sure you want to remove this archived semester record? This only deletes the saved snapshot from History.
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" onClick={() => setDeleteConfirmId(null)}>Cancel</Button>
+              <Button variant="danger" loading={archiving} onClick={handleDeleteArchived} leftIcon={<Trash2 className="w-4 h-4" />}>
+                Delete
+              </Button>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   )
 }
 
-function SemesterCard({ semester, onView }) {
+function SemesterCard({ semester, isAdmin, onView, onDelete }) {
   return (
     <Card className="p-4 hover:shadow-card-hover transition-shadow cursor-pointer" onClick={onView}>
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-center gap-4">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-primary-500 to-info-500 flex items-center justify-center">
-            <Calendar className="w-7 h-7 text-white" />
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-primary-500 to-info-500 flex items-center justify-center flex-shrink-0">
+              <Calendar className="w-7 h-7 text-white" />
+            </div>
+            <div>
+              <h3 className="font-semibold text-dark-900 dark:text-dark-100">{semester.name}</h3>
+              <p className="text-sm text-dark-500 dark:text-dark-400">
+                {formatDate(semester.startDate)} - {formatDate(semester.endDate)}
+              </p>
+            </div>
           </div>
-          <div>
-            <h3 className="font-semibold text-dark-900 dark:text-dark-100">{semester.name}</h3>
-            <p className="text-sm text-dark-500 dark:text-dark-400">
-              {formatDate(semester.startDate)} - {formatDate(semester.endDate)}
-            </p>
-          </div>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onDelete()
+              }}
+              className="sm:hidden p-2 rounded-xl text-danger-500 hover:bg-danger-50 dark:hover:bg-danger-900/20"
+              aria-label={`Delete ${semester.name}`}
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex items-center justify-between sm:justify-end gap-4">
           <div className="text-center">
             <p className="text-2xl font-bold text-dark-900 dark:text-dark-100">{Number(semester.percentage || 0).toFixed(2)}%</p>
             <StatusBadge percentage={semester.percentage || 0} compact />
@@ -376,13 +679,27 @@ function SemesterCard({ semester, onView }) {
               <p className="text-xs text-dark-500 dark:text-dark-400">Working</p>
             </div>
           </div>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onDelete()
+              }}
+              className="hidden sm:inline-flex p-2 rounded-xl text-danger-500 hover:bg-danger-50 dark:hover:bg-danger-900/20"
+              aria-label={`Delete ${semester.name}`}
+              title="Delete archived semester"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
     </Card>
   )
 }
 
-function SemesterDetailModal({ semester, onClose }) {
+function SemesterDetailModal({ semester, isAdmin, onClose, onDelete }) {
   const attended = semester.totalAttended || 0
   const conducted = semester.totalConducted || 0
   const pct = semester.percentage || 0
@@ -390,11 +707,18 @@ function SemesterDetailModal({ semester, onClose }) {
   return (
     <Modal isOpen={true} onClose={onClose} title={semester.name} size="lg">
       <div className="space-y-6">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
           <p className="text-dark-600 dark:text-dark-400">
             {formatDate(semester.startDate)} - {formatDate(semester.endDate)}
           </p>
-          <StatusBadge percentage={pct} />
+          <div className="flex items-center gap-2">
+            <StatusBadge percentage={pct} />
+            {isAdmin && (
+              <Button size="sm" variant="danger" onClick={onDelete} leftIcon={<Trash2 className="w-4 h-4" />}>
+                Delete
+              </Button>
+            )}
+          </div>
         </div>
 
         <div className="flex justify-center">

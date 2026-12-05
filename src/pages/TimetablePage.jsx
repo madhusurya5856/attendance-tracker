@@ -19,7 +19,7 @@ const FULL_DAYS = {
   Fri: 'Friday',
   Sat: 'Saturday'
 }
-const PERIOD_OPTIONS = [6, 7, 8]
+const FIXED_PERIODS = 6
 const DEFAULT_PERIOD_TIMES = {
   1: '9:30 TO 10:30 AM',
   2: '10:30 TO 11:30 AM',
@@ -72,9 +72,9 @@ export function TimetablePage() {
   const { timetable, subjects, loading, saveTimetable } = useAttendance()
   const { success: toastSuccess, error: toastError } = useToast()
 
-  const [periodsPerDay, setPeriodsPerDay] = useState(timetable?.periodsPerDay || 6)
+  const periodsPerDay = FIXED_PERIODS
   const [periodTimes, setPeriodTimes] = useState(timetable?.periodTimes || DEFAULT_PERIOD_TIMES)
-  const [lunchAfterPeriod, setLunchAfterPeriod] = useState(timetable?.lunchAfterPeriod || 3)
+  const lunchAfterPeriod = 3
   const [schedule, setSchedule] = useState(timetable?.schedule || {})
   const [showModal, setShowModal] = useState(false)
   const [editingCell, setEditingCell] = useState(null)
@@ -84,17 +84,15 @@ export function TimetablePage() {
   // Sync with timetable context whenever Firestore finishes loading
   useEffect(() => {
     if (timetable) {
-      setPeriodsPerDay(timetable.periodsPerDay || 6)
       setPeriodTimes({ ...DEFAULT_PERIOD_TIMES, ...(timetable.periodTimes || {}) })
-      setLunchAfterPeriod(timetable.lunchAfterPeriod || 3)
       setSchedule(timetable.schedule || {})
     }
   }, [timetable])
 
-  const persistTimetable = async (nextSchedule, nextPeriods = periodsPerDay, nextTimes = periodTimes, showToastMsg = true) => {
+  const persistTimetable = async (nextSchedule, nextTimes = periodTimes, showToastMsg = true) => {
     setSaving(true)
     const result = await saveTimetable({
-      periodsPerDay: nextPeriods,
+      periodsPerDay: FIXED_PERIODS,
       days: DAYS,
       lunchAfterPeriod,
       periodTimes: nextTimes,
@@ -171,7 +169,7 @@ export function TimetablePage() {
     setSchedule(nextSchedule)
     setPeriodTimes(nextTimes)
     setShowModal(false)
-    await persistTimetable(nextSchedule, periodsPerDay, nextTimes, true)
+    await persistTimetable(nextSchedule, nextTimes, true)
   }
 
   const handleClearCell = async () => {
@@ -181,12 +179,7 @@ export function TimetablePage() {
     delete nextSchedule[key]
     setSchedule(nextSchedule)
     setShowModal(false)
-    await persistTimetable(nextSchedule, periodsPerDay, periodTimes, true)
-  }
-
-  const handlePeriodsChange = async (newPeriods) => {
-    setPeriodsPerDay(newPeriods)
-    await persistTimetable(schedule, newPeriods, periodTimes, false)
+    await persistTimetable(nextSchedule, periodTimes, true)
   }
 
   const handleLoadSample = async () => {
@@ -204,10 +197,9 @@ export function TimetablePage() {
         day
       }
     }
-    setPeriodsPerDay(6)
     setPeriodTimes(DEFAULT_PERIOD_TIMES)
     setSchedule(nextSchedule)
-    await persistTimetable(nextSchedule, 6, DEFAULT_PERIOD_TIMES, true)
+    await persistTimetable(nextSchedule, DEFAULT_PERIOD_TIMES, true)
   }
 
   const getCellDisplay = (day, period) => {
@@ -241,61 +233,28 @@ export function TimetablePage() {
         <div>
           <h1 className="text-2xl font-bold text-dark-900 dark:text-dark-100">Timetable</h1>
           <p className="text-dark-600 dark:text-dark-400">
-            Weekly schedule (Days × Periods) split into Morning & Afternoon sessions
+            Weekly 6-period schedule (Days × Periods) split into Morning & Afternoon sessions
           </p>
+          <div className="flex items-center gap-2 flex-wrap mt-2">
+            <Badge variant="info" className="gap-1">
+              <Sun className="w-3.5 h-3.5" />
+              Morning: P1–P3
+            </Badge>
+            <Badge variant="warning" className="gap-1">
+              <Moon className="w-3.5 h-3.5" />
+              Afternoon: P4–P6
+            </Badge>
+          </div>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" onClick={handleLoadSample} leftIcon={<Sparkles className="w-4 h-4" />}>
             Load Sample
-          </Button>
-          <Button variant="outline" onClick={() => handlePeriodsChange(Math.min(8, periodsPerDay + 1))} disabled={periodsPerDay >= 8} aria-label="Increase periods">
-            <Plus className="w-4 h-4" />
-          </Button>
-          <Button variant="outline" onClick={() => handlePeriodsChange(Math.max(4, periodsPerDay - 1))} disabled={periodsPerDay <= 4} aria-label="Decrease periods">
-            <X className="w-4 h-4" />
           </Button>
           <Button onClick={() => persistTimetable(schedule)} loading={saving} leftIcon={<Save className="w-4 h-4" />}>
             Save Timetable
           </Button>
         </div>
       </div>
-
-      {/* Session & Periods Info Bar */}
-      <Card className="p-4">
-        <div className="flex items-center justify-between gap-4 flex-wrap">
-          <div className="flex items-center gap-3 flex-wrap">
-            <span className="font-medium text-dark-700 dark:text-dark-300">Periods per day:</span>
-            <div className="flex gap-2">
-              {PERIOD_OPTIONS.map(p => (
-                <button
-                  key={p}
-                  type="button"
-                  onClick={() => handlePeriodsChange(p)}
-                  className={cn(
-                    'px-4 py-2 rounded-xl font-medium transition-all',
-                    periodsPerDay === p
-                      ? 'bg-primary-600 text-white shadow-lg shadow-primary-500/25'
-                      : 'bg-dark-100 dark:bg-dark-800 text-dark-700 dark:text-dark-300 hover:bg-primary-50 dark:hover:bg-primary-900/20'
-                  )}
-                >
-                  {p}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <Badge variant="info" className="gap-1">
-              <Sun className="w-3.5 h-3.5" />
-              Morning: P1–P{lunchAfterPeriod}
-            </Badge>
-            <Badge variant="warning" className="gap-1">
-              <Moon className="w-3.5 h-3.5" />
-              Afternoon: P{lunchAfterPeriod + 1}–P{periodsPerDay}
-            </Badge>
-          </div>
-        </div>
-      </Card>
 
       {/* Timetable Grid: Days as Rows, Periods as Columns with LUNCH separator */}
       <Card className="overflow-hidden">

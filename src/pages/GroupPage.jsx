@@ -8,13 +8,14 @@ import { Input } from '../components/ui/Input'
 import { Modal } from '../components/ui/Modal'
 import { Avatar } from '../components/ui/Avatar'
 import { Badge } from '../components/ui/Badge'
+import { AdminFriendAttendancePanel } from '../components/admin/AdminFriendAttendancePanel'
 import { LoadingSpinner, Skeleton } from '../components/ui/LoadingScreen'
 import { Users, Plus, Copy, Check, X, Hash, Share2, Trash2, LogOut, Crown, UserCheck, UserMinus } from 'lucide-react'
 import { cn } from '../lib/utils'
 import { generateInviteCode, validateInviteCode } from '../lib/attendance'
 
 export function GroupPage() {
-  const { user, userProfile, createGroup, joinGroup, leaveGroup, updateUserProfile, refreshProfile } = useAuth()
+  const { user, userProfile, isAdmin, createGroup, joinGroup, leaveGroup, updateUserProfile, refreshProfile } = useAuth()
   const { groupMembers, loading, refreshData } = useAttendance()
   const { success: toastSuccess, error: toastError } = useToast()
 
@@ -209,6 +210,11 @@ export function GroupPage() {
             ))}
           </div>
         </Card>
+      )}
+
+      {/* Admin Controls — Mark Attendance for Friend */}
+      {isAdmin && userProfile?.groupId && (
+        <AdminFriendAttendancePanel />
       )}
 
       {/* Create Group Modal */}

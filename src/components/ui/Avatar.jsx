@@ -51,8 +51,9 @@ export function Avatar({
           className={cn(
             'rounded-full flex items-center justify-center font-medium text-white',
             sizes[size],
-            backgroundColor
+            !name && 'bg-dark-300 dark:bg-dark-600'
           )}
+          style={name ? { backgroundColor } : undefined}
           aria-label={name ? `${name}'s avatar` : 'User avatar'}
         >
           {name ? getInitials(name) : '?'}

@@ -15,7 +15,7 @@ export function Badge({ children, variant = 'default', className = '', dot = fal
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium',
+        'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium whitespace-nowrap',
         variants[variant],
         className
       )}

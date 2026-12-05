@@ -5,8 +5,10 @@ import {
   getDoc,
   getDocs,
   setDoc,
+  addDoc,
   updateDoc,
   deleteDoc,
+  onSnapshot,
   query,
   orderBy,
   serverTimestamp,
@@ -24,9 +26,10 @@ import {
   getAttendanceStatus,
   calculateStreak,
   calculateLongestStreak,
-  getChallenges
+  getChallenges,
+  getDateMetadata
 } from '../lib/attendance'
-import { toLocalDateString } from '../lib/utils'
+import { toLocalDateString, generateId } from '../lib/utils'
 
 const DEFAULT_PERIOD_TIMES = {
   1: '9:30 TO 10:30 AM',
@@ -47,23 +50,94 @@ const DEFAULT_TIMETABLE = {
   schedule: {}
 }
 
+const DEFAULT_GLOBAL_SEMESTER = {
+  semesterName: 'III Year - II Sem',
+  totalDays: 93,
+  events: []
+}
+
 const AttendanceContext = createContext(null)
 
 export function AttendanceProvider({ children }) {
-  const { user, userProfile } = useAuth()
+  const { user, userProfile, isAdmin } = useAuth()
   const [loading, setLoading] = useState(true)
   const [subjects, setSubjects] = useState([])
   const [timetable, setTimetable] = useState(DEFAULT_TIMETABLE)
-  const [semesterConfig, setSemesterConfig] = useState(DEFAULT_SEMESTER_CONFIG)
+  const [globalSemester, setGlobalSemester] = useState(DEFAULT_GLOBAL_SEMESTER)
+  const [personalSemester, setPersonalSemester] = useState({ baseWorkingDays: 0, basePresentDays: 0 })
   const [attendanceRecords, setAttendanceRecords] = useState([])
   const [semesterHistory, setSemesterHistory] = useState([])
   const [groupMembers, setGroupMembers] = useState([])
+  const [reminders, setReminders] = useState([])
+  const [completedReminderIds, setCompletedReminderIds] = useState([])
   const [error, setError] = useState(null)
+
+  // Merged semester config (global cap/title/events + personal Quick Sync base offsets)
+  const semesterConfig = useMemo(() => ({
+    ...DEFAULT_SEMESTER_CONFIG,
+    semesterName: globalSemester.semesterName || DEFAULT_SEMESTER_CONFIG.semesterName,
+    totalDays: Number(globalSemester.totalDays) || 93,
+    events: globalSemester.events || [],
+    baseWorkingDays: Number(personalSemester.baseWorkingDays) || 0,
+    basePresentDays: Number(personalSemester.basePresentDays) || 0
+  }), [globalSemester, personalSemester])
+
+  const sharedEvents = globalSemester.events || []
 
   // Daily check-in records (strict day-based: present | absent | holiday)
   const dailyRecords = useMemo(() => {
     return attendanceRecords.filter(r => r.type === 'day' || r.id?.startsWith('day_'))
   }, [attendanceRecords])
+
+  // Real-time listener on global config/semester
+  useEffect(() => {
+    if (!user) {
+      setGlobalSemester(DEFAULT_GLOBAL_SEMESTER)
+      return
+    }
+
+    const unsub = onSnapshot(
+      doc(db, 'config', 'semester'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data()
+          setGlobalSemester({
+            semesterName: data.semesterName || DEFAULT_GLOBAL_SEMESTER.semesterName,
+            totalDays: Number(data.totalDays) || 93,
+            events: Array.isArray(data.events) ? data.events : []
+          })
+        } else {
+          setGlobalSemester(DEFAULT_GLOBAL_SEMESTER)
+        }
+      },
+      (err) => {
+        console.error('Error listening to config/semester:', err)
+      }
+    )
+
+    return unsub
+  }, [user])
+
+  // Real-time listener on global reminders collection
+  useEffect(() => {
+    if (!user) {
+      setReminders([])
+      return
+    }
+
+    const q = query(collection(db, 'reminders'), orderBy('dueDate', 'asc'))
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        setReminders(snap.docs.map(d => ({ id: d.id, ...d.data() })))
+      },
+      (err) => {
+        console.error('Error listening to reminders:', err)
+      }
+    )
+
+    return unsub
+  }, [user])
 
   // Sync current user's day-based stats to their squad member summary doc
   const syncSquadMemberStats = useCallback(async (nextDailyRecords, nextSemConfig) => {
@@ -103,7 +177,7 @@ export function AttendanceProvider({ children }) {
     }
   }, [user, userProfile])
 
-  // Load all attendance data
+  // Load all user attendance data
   const loadData = useCallback(async (silent = false) => {
     if (!user) {
       setLoading(false)
@@ -146,24 +220,60 @@ export function AttendanceProvider({ children }) {
         }
       }
 
-      // Load semester config (default 93 working days)
-      let loadedSem = DEFAULT_SEMESTER_CONFIG
+      // Load personal semester sync offsets
+      let loadedPersonal = { baseWorkingDays: 0, basePresentDays: 0 }
       const semesterRef = doc(db, 'users', user.uid, 'settings', 'semester')
       const semesterSnap = await getDoc(semesterRef)
       if (semesterSnap.exists()) {
-        loadedSem = { ...DEFAULT_SEMESTER_CONFIG, ...semesterSnap.data() }
-        setSemesterConfig(loadedSem)
-        localStorage.setItem(`semester_${user.uid}`, JSON.stringify(loadedSem))
+        const data = semesterSnap.data()
+        loadedPersonal = {
+          baseWorkingDays: Number(data.baseWorkingDays) || 0,
+          basePresentDays: Number(data.basePresentDays) || 0
+        }
+        localStorage.setItem(`semester_${user.uid}`, JSON.stringify(loadedPersonal))
       } else {
         const cachedSem = localStorage.getItem(`semester_${user.uid}`)
         if (cachedSem) {
           try {
-            loadedSem = { ...DEFAULT_SEMESTER_CONFIG, ...JSON.parse(cachedSem) }
+            const parsed = JSON.parse(cachedSem)
+            loadedPersonal = {
+              baseWorkingDays: Number(parsed.baseWorkingDays) || 0,
+              basePresentDays: Number(parsed.basePresentDays) || 0
+            }
           } catch {
-            loadedSem = DEFAULT_SEMESTER_CONFIG
+            loadedPersonal = { baseWorkingDays: 0, basePresentDays: 0 }
           }
         }
-        setSemesterConfig(loadedSem)
+      }
+      setPersonalSemester(loadedPersonal)
+
+      // Load global config/semester snapshot once for initial calculation
+      let loadedGlobal = DEFAULT_GLOBAL_SEMESTER
+      const globalSnap = await getDoc(doc(db, 'config', 'semester'))
+      if (globalSnap.exists()) {
+        const gData = globalSnap.data()
+        loadedGlobal = {
+          semesterName: gData.semesterName || DEFAULT_GLOBAL_SEMESTER.semesterName,
+          totalDays: Number(gData.totalDays) || 93,
+          events: Array.isArray(gData.events) ? gData.events : []
+        }
+        setGlobalSemester(loadedGlobal)
+      }
+
+      // Load completed reminders for this student
+      const completedRef = doc(db, 'users', user.uid, 'settings', 'completedReminders')
+      const completedSnap = await getDoc(completedRef)
+      if (completedSnap.exists()) {
+        setCompletedReminderIds(completedSnap.data().completedIds || [])
+      } else {
+        const cachedDone = localStorage.getItem(`completed_reminders_${user.uid}`)
+        if (cachedDone) {
+          try {
+            setCompletedReminderIds(JSON.parse(cachedDone))
+          } catch {
+            setCompletedReminderIds([])
+          }
+        }
       }
 
       // Load attendance records
@@ -178,15 +288,15 @@ export function AttendanceProvider({ children }) {
       const historyData = historySnap.docs.map(d => ({ id: d.id, ...d.data() }))
       setSemesterHistory(historyData)
 
-      // Load squad members from /groups/{groupId}/members
+      // Load squad members
       if (userProfile?.groupId) {
         const groupRef = doc(db, 'groups', userProfile.groupId)
         const groupSnap = await getDoc(groupRef)
         const groupMeta = groupSnap.exists() ? groupSnap.data() : {}
 
-        // Ensure current user's summary is synced to the squad
+        const mergedForCalc = { ...loadedGlobal, ...loadedPersonal }
         const currentDaily = recordsData.filter(r => r.type === 'day' || r.id?.startsWith('day_'))
-        const currentStats = calculateDayBasedStats(currentDaily, loadedSem)
+        const currentStats = calculateDayBasedStats(currentDaily, mergedForCalc)
         const currentStreak = calculateStreak(currentDaily)
         const currentLongest = calculateLongestStreak(currentDaily)
 
@@ -260,7 +370,6 @@ export function AttendanceProvider({ children }) {
   // Subject management
   const addSubject = async (subjectData) => {
     if (!user) return { success: false, error: 'Not authenticated' }
-
     try {
       const subjectRef = doc(collection(db, 'users', user.uid, 'subjects'))
       const data = {
@@ -280,7 +389,6 @@ export function AttendanceProvider({ children }) {
 
   const updateSubject = async (subjectId, data) => {
     if (!user) return { success: false, error: 'Not authenticated' }
-
     try {
       const subjectRef = doc(db, 'users', user.uid, 'subjects', subjectId)
       await updateDoc(subjectRef, { ...data, updatedAt: serverTimestamp() })
@@ -293,10 +401,8 @@ export function AttendanceProvider({ children }) {
 
   const deleteSubject = async (subjectId) => {
     if (!user) return { success: false, error: 'Not authenticated' }
-
     try {
-      const subjectRef = doc(db, 'users', user.uid, 'subjects', subjectId)
-      await deleteDoc(subjectRef)
+      await deleteDoc(doc(db, 'users', user.uid, 'subjects', subjectId))
       setSubjects(prev => prev.filter(s => s.id !== subjectId))
       return { success: true }
     } catch (err) {
@@ -318,37 +424,59 @@ export function AttendanceProvider({ children }) {
     try {
       setTimetable(merged)
       localStorage.setItem(`timetable_${user.uid}`, JSON.stringify(merged))
-      const timetableRef = doc(db, 'users', user.uid, 'settings', 'timetable')
-      await setDoc(timetableRef, { ...merged, updatedAt: serverTimestamp() })
+      await setDoc(doc(db, 'users', user.uid, 'settings', 'timetable'), { ...merged, updatedAt: serverTimestamp() })
       return { success: true }
     } catch (err) {
       return { success: false, error: err.message }
     }
   }
 
-  // Semester configuration management
+  // Admin-only: save global config/semester (semesterName, totalDays, events)
   const saveSemesterConfig = async (configData) => {
     if (!user) return { success: false, error: 'Not authenticated' }
+    if (!isAdmin) return { success: false, error: 'Only Admin can update semester settings' }
 
-    const merged = {
-      ...DEFAULT_SEMESTER_CONFIG,
-      ...semesterConfig,
-      ...configData,
-      totalDays: Math.max(1, Number(configData.totalDays ?? semesterConfig.totalDays) || 93),
-      baseWorkingDays: Math.max(0, Number(configData.baseWorkingDays ?? semesterConfig.baseWorkingDays ?? 0)),
-      basePresentDays: Math.max(0, Number(configData.basePresentDays ?? semesterConfig.basePresentDays ?? 0))
+    const nextGlobal = {
+      semesterName: configData.semesterName?.trim() || globalSemester.semesterName || 'III Year - II Sem',
+      totalDays: Math.max(1, Number(configData.totalDays ?? globalSemester.totalDays) || 93),
+      events: configData.events !== undefined ? configData.events : (globalSemester.events || [])
     }
 
     try {
-      setSemesterConfig(merged)
-      localStorage.setItem(`semester_${user.uid}`, JSON.stringify(merged))
-      const semesterRef = doc(db, 'users', user.uid, 'settings', 'semester')
-      await setDoc(semesterRef, { ...merged, updatedAt: serverTimestamp() })
-      await syncSquadMemberStats(dailyRecords, merged)
+      setGlobalSemester(nextGlobal)
+      await setDoc(
+        doc(db, 'config', 'semester'),
+        { ...nextGlobal, updatedBy: user.email, updatedAt: serverTimestamp() },
+        { merge: true }
+      )
+      await syncSquadMemberStats(dailyRecords, { ...nextGlobal, ...personalSemester })
       return { success: true }
     } catch (err) {
       return { success: false, error: err.message }
     }
+  }
+
+  // Admin-only: add shared calendar event (extra_working | holiday | exam)
+  const addCalendarEvent = async (eventData) => {
+    if (!isAdmin) return { success: false, error: 'Admin access required' }
+    const newEvent = {
+      id: generateId(),
+      date: eventData.date,
+      type: eventData.type, // 'extra_working' | 'holiday' | 'exam'
+      title: eventData.title?.trim() || '',
+      subject: eventData.subject?.trim() || '',
+      examType: eventData.examType || '',
+      createdAt: new Date().toISOString()
+    }
+    const nextEvents = [...(globalSemester.events || []), newEvent]
+    return saveSemesterConfig({ events: nextEvents })
+  }
+
+  // Admin-only: remove shared calendar event
+  const deleteCalendarEvent = async (eventId) => {
+    if (!isAdmin) return { success: false, error: 'Admin access required' }
+    const nextEvents = (globalSemester.events || []).filter(e => e.id !== eventId)
+    return saveSemesterConfig({ events: nextEvents })
   }
 
   // 1-Tap Daily Check-in: 'present' | 'absent' | 'holiday' | null
@@ -367,7 +495,7 @@ export function AttendanceProvider({ children }) {
         const payload = {
           type: 'day',
           date,
-          status, // 'present', 'absent', 'holiday'
+          status,
           timestamp: serverTimestamp()
         }
         await setDoc(recordRef, payload)
@@ -384,7 +512,75 @@ export function AttendanceProvider({ children }) {
     }
   }
 
-  // Quick Sync from College Portal (sets total Working Days W & Present Days P accurately)
+  // Admin-only: Mark attendance for any squad member on a selected date
+  const adminMarkFriendAttendance = async (friendUid, date, status) => {
+    if (!user || !isAdmin) return { success: false, error: 'Admin access required' }
+
+    try {
+      const recordId = `day_${date}`
+      const recordRef = doc(db, 'users', friendUid, 'attendance', recordId)
+
+      if (!status) {
+        await deleteDoc(recordRef)
+      } else {
+        await setDoc(recordRef, {
+          type: 'day',
+          date,
+          status,
+          markedByAdmin: user.email,
+          timestamp: serverTimestamp()
+        })
+      }
+
+      // Recompute friend's stats from Firestore
+      const friendRecordsSnap = await getDocs(collection(db, 'users', friendUid, 'attendance'))
+      const friendRecords = friendRecordsSnap.docs.map(d => ({ id: d.id, ...d.data() }))
+      const friendDaily = friendRecords.filter(r => r.type === 'day' || r.id?.startsWith('day_'))
+
+      const friendSemSnap = await getDoc(doc(db, 'users', friendUid, 'settings', 'semester'))
+      const friendPersonal = friendSemSnap.exists() ? friendSemSnap.data() : { baseWorkingDays: 0, basePresentDays: 0 }
+      const friendMergedConfig = { ...globalSemester, ...friendPersonal }
+
+      const friendStats = calculateDayBasedStats(friendDaily, friendMergedConfig)
+      const friendStreak = calculateStreak(friendDaily)
+      const friendLongest = calculateLongestStreak(friendDaily)
+
+      const updatedStats = {
+        attended: friendStats.presentDays,
+        conducted: friendStats.workingDays,
+        presentDays: friendStats.presentDays,
+        workingDays: friendStats.workingDays,
+        percentage: friendStats.percentage,
+        streak: friendStreak,
+        longestStreak: friendLongest,
+        leavesLeft: friendStats.remainingLeavesAllowed,
+        totalSemesterDays: friendStats.totalSemesterDays,
+        minDaysNeeded: friendStats.minDaysNeeded
+      }
+
+      if (userProfile?.groupId) {
+        await setDoc(
+          doc(db, 'groups', userProfile.groupId, 'members', friendUid),
+          { stats: updatedStats, updatedAt: serverTimestamp() },
+          { merge: true }
+        )
+
+        setGroupMembers(prev =>
+          prev.map(m => (m.uid === friendUid ? { ...m, stats: updatedStats } : m))
+        )
+      }
+
+      if (friendUid === user.uid) {
+        setAttendanceRecords(friendRecords.sort((a, b) => (b.date || '').localeCompare(a.date || '')))
+      }
+
+      return { success: true, stats: updatedStats }
+    } catch (err) {
+      return { success: false, error: err.message }
+    }
+  }
+
+  // Quick Sync from College Portal (personal working/present day offsets)
   const syncFromPortal = async (workingDaysInput, presentDaysInput) => {
     if (!user) return { success: false, error: 'Not authenticated' }
 
@@ -401,8 +597,6 @@ export function AttendanceProvider({ children }) {
       const targetAbsent = targetW - targetP
       const loggedAbsent = loggedW - loggedP
 
-      // If existing daily logs don't conflict with the new portal totals, keep calendar logs and adjust base offset;
-      // otherwise clear daily logs and set exact base totals directly.
       let nextDaily = dailyRecords
       let nextBaseW = targetW - loggedW
       let nextBaseP = targetP - loggedP
@@ -420,25 +614,25 @@ export function AttendanceProvider({ children }) {
         nextBaseP = targetP
       }
 
-      const nextSem = {
-        ...semesterConfig,
+      const nextPersonal = {
         baseWorkingDays: nextBaseW,
         basePresentDays: nextBaseP
       }
 
-      setSemesterConfig(nextSem)
-      localStorage.setItem(`semester_${user.uid}`, JSON.stringify(nextSem))
-      await setDoc(doc(db, 'users', user.uid, 'settings', 'semester'), { ...nextSem, updatedAt: serverTimestamp() })
-      await syncSquadMemberStats(nextDaily, nextSem)
+      setPersonalSemester(nextPersonal)
+      localStorage.setItem(`semester_${user.uid}`, JSON.stringify(nextPersonal))
+      await setDoc(doc(db, 'users', user.uid, 'settings', 'semester'), { ...nextPersonal, updatedAt: serverTimestamp() })
+      await syncSquadMemberStats(nextDaily, { ...globalSemester, ...nextPersonal })
       return { success: true }
     } catch (err) {
       return { success: false, error: err.message }
     }
   }
 
-  // Archive & Reset Semester
-  const archiveSemester = async (semesterName, nextTotalDays = null) => {
+  // Admin-only: Archive & Reset Semester
+  const archiveSemester = async (semesterName) => {
     if (!user) return { success: false, error: 'Not authenticated' }
+    if (!isAdmin) return { success: false, error: 'Only Admin can archive or reset semesters' }
 
     try {
       const overall = calculateDayBasedStats(dailyRecords, semesterConfig)
@@ -466,25 +660,19 @@ export function AttendanceProvider({ children }) {
       })
 
       const batch = writeBatch(db)
-      const recordsRef = collection(db, 'users', user.uid, 'attendance')
-      const recordsSnap = await getDocs(recordsRef)
+      const recordsSnap = await getDocs(collection(db, 'users', user.uid, 'attendance'))
       for (const recordDoc of recordsSnap.docs) {
         batch.delete(recordDoc.ref)
       }
       await batch.commit()
 
-      const resetSem = {
-        ...DEFAULT_SEMESTER_CONFIG,
-        totalDays: nextTotalDays ? Number(nextTotalDays) : (semesterConfig.totalDays || 93),
-        baseWorkingDays: 0,
-        basePresentDays: 0
-      }
-      setSemesterConfig(resetSem)
-      localStorage.setItem(`semester_${user.uid}`, JSON.stringify(resetSem))
-      await setDoc(doc(db, 'users', user.uid, 'settings', 'semester'), { ...resetSem, updatedAt: serverTimestamp() })
+      const resetPersonal = { baseWorkingDays: 0, basePresentDays: 0 }
+      setPersonalSemester(resetPersonal)
+      localStorage.setItem(`semester_${user.uid}`, JSON.stringify(resetPersonal))
+      await setDoc(doc(db, 'users', user.uid, 'settings', 'semester'), { ...resetPersonal, updatedAt: serverTimestamp() })
       setAttendanceRecords([])
 
-      await syncSquadMemberStats([], resetSem)
+      await syncSquadMemberStats([], { ...globalSemester, ...resetPersonal })
       await loadData(true)
       return { success: true }
     } catch (err) {
@@ -492,8 +680,9 @@ export function AttendanceProvider({ children }) {
     }
   }
 
-  // Reset current semester without requiring history name
+  // Admin-only: Reset current semester
   const resetSemester = async (archiveFirst = true, semesterName = '') => {
+    if (!isAdmin) return { success: false, error: 'Only Admin can reset semesters' }
     if (archiveFirst) {
       const fallbackName = semesterName?.trim() || `${semesterConfig?.semesterName || 'Semester'} (${toLocalDateString(new Date())})`
       return archiveSemester(fallbackName)
@@ -508,17 +697,76 @@ export function AttendanceProvider({ children }) {
       }
       await batch.commit()
 
-      const resetSem = {
-        ...DEFAULT_SEMESTER_CONFIG,
-        totalDays: semesterConfig.totalDays || 93,
-        baseWorkingDays: 0,
-        basePresentDays: 0
-      }
-      setSemesterConfig(resetSem)
-      localStorage.setItem(`semester_${user.uid}`, JSON.stringify(resetSem))
-      await setDoc(doc(db, 'users', user.uid, 'settings', 'semester'), { ...resetSem, updatedAt: serverTimestamp() })
+      const resetPersonal = { baseWorkingDays: 0, basePresentDays: 0 }
+      setPersonalSemester(resetPersonal)
+      localStorage.setItem(`semester_${user.uid}`, JSON.stringify(resetPersonal))
+      await setDoc(doc(db, 'users', user.uid, 'settings', 'semester'), { ...resetPersonal, updatedAt: serverTimestamp() })
       setAttendanceRecords([])
-      await syncSquadMemberStats([], resetSem)
+      await syncSquadMemberStats([], { ...globalSemester, ...resetPersonal })
+      return { success: true }
+    } catch (err) {
+      return { success: false, error: err.message }
+    }
+  }
+
+  // Admin-only: Delete an archived semester from history
+  const deleteArchivedSemester = async (historyId) => {
+    if (!user) return { success: false, error: 'Not authenticated' }
+    if (!isAdmin) return { success: false, error: 'Only Admin can delete archived semesters' }
+    try {
+      await deleteDoc(doc(db, 'users', user.uid, 'semesterHistory', historyId))
+      setSemesterHistory(prev => prev.filter(item => item.id !== historyId))
+      return { success: true }
+    } catch (err) {
+      return { success: false, error: err.message }
+    }
+  }
+
+  // Admin-only: Post squad reminder / deadline
+  const addReminder = async ({ title, description, dueDate, priority }) => {
+    if (!user || !isAdmin) return { success: false, error: 'Admin access required' }
+    try {
+      const docRef = await addDoc(collection(db, 'reminders'), {
+        title: title.trim(),
+        description: description?.trim() || '',
+        dueDate,
+        priority: priority || 'Notice',
+        createdBy: user.email,
+        createdAt: serverTimestamp()
+      })
+      return { success: true, id: docRef.id }
+    } catch (err) {
+      return { success: false, error: err.message }
+    }
+  }
+
+  // Admin-only: Delete squad reminder
+  const deleteReminder = async (reminderId) => {
+    if (!user || !isAdmin) return { success: false, error: 'Admin access required' }
+    try {
+      await deleteDoc(doc(db, 'reminders', reminderId))
+      return { success: true }
+    } catch (err) {
+      return { success: false, error: err.message }
+    }
+  }
+
+  // Individual student: Check off deadline as completed for themselves
+  const toggleReminderComplete = async (reminderId) => {
+    if (!user) return { success: false, error: 'Not authenticated' }
+    const exists = completedReminderIds.includes(reminderId)
+    const nextIds = exists
+      ? completedReminderIds.filter(id => id !== reminderId)
+      : [...completedReminderIds, reminderId]
+
+    setCompletedReminderIds(nextIds)
+    localStorage.setItem(`completed_reminders_${user.uid}`, JSON.stringify(nextIds))
+    try {
+      await setDoc(
+        doc(db, 'users', user.uid, 'settings', 'completedReminders'),
+        { completedIds: nextIds, updatedAt: serverTimestamp() },
+        { merge: true }
+      )
       return { success: true }
     } catch (err) {
       return { success: false, error: err.message }
@@ -537,6 +785,43 @@ export function AttendanceProvider({ children }) {
       longestStreak
     }
   }, [dailyRecords, semesterConfig])
+
+  // Automated Smart Alerts for Notification Bell
+  const smartAlerts = useMemo(() => {
+    const alerts = []
+    const stats = getOverallStats()
+    const todayStr = toLocalDateString(new Date())
+    const nowHour = new Date().getHours()
+    const todayRecord = dailyRecords.find(r => r.date === todayStr)
+    const meta = getDateMetadata(todayStr, sharedEvents)
+
+    // "Unmarked Today" alert if evening (>= 17:00) and today is a working day with no log
+    if (nowHour >= 17 && !todayRecord && !meta.effectiveHolidayName) {
+      alerts.push({
+        id: 'smart-unmarked-today',
+        type: 'unmarked',
+        title: 'Unmarked Today',
+        message: "You haven't logged today's attendance yet. Tap to mark Present, Absent, or Holiday."
+      })
+    }
+
+    // "Condonation Borderline Warning" if attendance is between 75.0% and 76.5%
+    if (stats.workingDays > 0 && stats.percentage >= 75.0 && stats.percentage <= 76.5) {
+      alerts.push({
+        id: 'smart-borderline',
+        type: 'borderline',
+        title: 'Condonation Borderline Warning',
+        message: `At ${stats.percentage.toFixed(2)}%, missing 1 day drops you to ${stats.ifAbsentPct.toFixed(2)}% (below 75%)!`
+      })
+    }
+
+    return alerts
+  }, [getOverallStats, dailyRecords, sharedEvents])
+
+  const unreadAlertCount = useMemo(() => {
+    const pendingReminders = reminders.filter(r => !completedReminderIds.includes(r.id)).length
+    return pendingReminders + smartAlerts.length
+  }, [reminders, completedReminderIds, smartAlerts])
 
   const getSubjectStats = useCallback((subjectId) => {
     const subject = subjects.find(s => s.id === subjectId)
@@ -588,20 +873,32 @@ export function AttendanceProvider({ children }) {
     subjects,
     timetable,
     semesterConfig,
+    sharedEvents,
     attendanceRecords,
     dailyRecords,
     semesterHistory,
     groupMembers,
+    reminders,
+    completedReminderIds,
+    smartAlerts,
+    unreadAlertCount,
     // Actions
     addSubject,
     updateSubject,
     deleteSubject,
     saveTimetable,
     saveSemesterConfig,
+    addCalendarEvent,
+    deleteCalendarEvent,
     logDailyAttendance,
+    adminMarkFriendAttendance,
     syncFromPortal,
     archiveSemester,
     resetSemester,
+    deleteArchivedSemester,
+    addReminder,
+    deleteReminder,
+    toggleReminderComplete,
     refreshData: () => loadData(true),
     // Computed
     getOverallStats,

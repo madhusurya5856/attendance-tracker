@@ -14,7 +14,7 @@ import { Sun, Moon, Monitor, Bell, Shield, Trash2, Download, Upload, RotateCcw, 
 import { cn } from '../lib/utils'
 
 export function SettingsPage() {
-  const { user, userProfile, updateUserProfile, logout } = useAuth()
+  const { user, userProfile, isAdmin, logout } = useAuth()
   const { subjects, archiveSemester, refreshData } = useAttendance()
   const { darkMode, systemPreference, setLightMode, setDarkMode } = useTheme()
   const { success: toastSuccess, error: toastError } = useToast()
@@ -270,23 +270,25 @@ export function SettingsPage() {
         </div>
       </Card>
 
-      {/* Danger Zone */}
-      <Card className="border-danger-200 dark:border-danger-800">
-        <div className="p-4 border-b border-danger-200 dark:border-danger-800 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-danger-100 dark:bg-danger-900/30 flex items-center justify-center">
-              <Trash2 className="w-5 h-5 text-danger-600 dark:text-danger-400" />
+      {/* Danger Zone (Admin Only) */}
+      {isAdmin && (
+        <Card className="border-danger-200 dark:border-danger-800">
+          <div className="p-4 border-b border-danger-200 dark:border-danger-800 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-danger-100 dark:bg-danger-900/30 flex items-center justify-center">
+                <Trash2 className="w-5 h-5 text-danger-600 dark:text-danger-400" />
+              </div>
+              <div>
+                <h3 className="font-semibold text-danger-800 dark:text-danger-200">Danger Zone (Admin)</h3>
+                <p className="text-sm text-danger-700 dark:text-danger-300">Semester reset & irreversible actions</p>
+              </div>
             </div>
-            <div>
-              <h3 className="font-semibold text-danger-800 dark:text-danger-200">Danger Zone</h3>
-              <p className="text-sm text-danger-700 dark:text-danger-300">Irreversible actions</p>
-            </div>
+            <Button variant="ghost" size="sm" onClick={() => setShowDangerZone(true)} className="text-danger-600 dark:text-danger-400 hover:bg-danger-50 dark:hover:bg-danger-900/20">
+              View
+            </Button>
           </div>
-          <Button variant="ghost" size="sm" onClick={() => setShowDangerZone(true)} className="text-danger-600 dark:text-danger-400 hover:bg-danger-50 dark:hover:bg-danger-900/20">
-            View
-          </Button>
-        </div>
-      </Card>
+        </Card>
+      )}
 
       {/* About */}
       <Card>

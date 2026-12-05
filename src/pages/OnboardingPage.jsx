@@ -17,7 +17,7 @@ const SEMESTERS = ['1', '2', '3', '4', '5', '6', '7', '8']
 
 export function OnboardingPage() {
   const navigate = useNavigate()
-  const { user, userProfile, updateUserProfile, createGroup, joinGroup } = useAuth()
+  const { user, userProfile, isAdmin, updateUserProfile, createGroup, joinGroup } = useAuth()
   const { saveSemesterConfig } = useAttendance()
   const { success: toastSuccess, error: toastError } = useToast()
   const [step, setStep] = useState(1)
@@ -90,10 +90,12 @@ export function OnboardingPage() {
         semester: formData.semester
       })
 
-      await saveSemesterConfig({
-        semesterName: `Sem ${formData.semester || '1'}`,
-        totalDays: Number(formData.totalDays) || 93
-      })
+      if (isAdmin) {
+        await saveSemesterConfig({
+          semesterName: `Sem ${formData.semester || '1'}`,
+          totalDays: Number(formData.totalDays) || 93
+        })
+      }
 
       if (formData.groupAction === 'create' && groupData.groupName.trim()) {
         const res = await createGroup(groupData.groupName.trim())
@@ -213,17 +215,19 @@ export function OnboardingPage() {
                 </Input>
               </div>
 
-              <div>
-                <Input
-                  label="Semester Working Days Cap"
-                  type="number"
-                  min="1"
-                  max="365"
-                  value={formData.totalDays}
-                  onChange={(e) => setFormData(prev => ({ ...prev, totalDays: Math.max(1, parseInt(e.target.value, 10) || 93) }))}
-                  hint={`Pre-configured: 93 days (75% min = ${Math.ceil((formData.totalDays || 93) * 0.75)} days)`}
-                />
-              </div>
+              {isAdmin && (
+                <div>
+                  <Input
+                    label="Semester Working Days Cap (Admin)"
+                    type="number"
+                    min="1"
+                    max="365"
+                    value={formData.totalDays}
+                    onChange={(e) => setFormData(prev => ({ ...prev, totalDays: Math.max(1, parseInt(e.target.value, 10) || 93) }))}
+                    hint={`Pre-configured: 93 days (75% min = ${Math.ceil((formData.totalDays || 93) * 0.75)} days)`}
+                  />
+                </div>
+              )}
 
               <div className="flex justify-end gap-3 pt-4">
                 <Button type="submit" size="lg" rightIcon={<ArrowRight className="w-5 h-5" />}>

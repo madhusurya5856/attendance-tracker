@@ -26,6 +26,12 @@ import {
 import { auth, db } from '../lib/firebase'
 import { generateInviteCode } from '../lib/attendance'
 
+export const ADMIN_EMAIL = 'madhusurya5856@gmail.com'
+
+export function getUserRole(email) {
+  return email?.toLowerCase() === ADMIN_EMAIL ? 'admin' : 'member'
+}
+
 const AuthContext = createContext(null)
 
 const googleProvider = new GoogleAuthProvider()
@@ -40,18 +46,29 @@ export function AuthProvider({ children }) {
   // Fetch user profile from Firestore
   const fetchUserProfile = useCallback(async (currentUser) => {
     try {
+      const role = getUserRole(currentUser.email)
+      currentUser.role = role
       const userRef = doc(db, 'users', currentUser.uid)
       const userSnap = await getDoc(userRef)
 
       if (userSnap.exists()) {
-        setUserProfile(userSnap.data())
+        const data = userSnap.data()
+        const updates = {}
+        if (data.role !== role) updates.role = role
+        if (!data.googlePhotoURL && currentUser.photoURL) updates.googlePhotoURL = currentUser.photoURL
+        if (Object.keys(updates).length > 0) {
+          await updateDoc(userRef, updates).catch(() => {})
+        }
+        setUserProfile({ ...data, ...updates, role })
       } else {
         // Create default profile for new user
         const defaultProfile = {
           uid: currentUser.uid,
           email: currentUser.email || '',
+          role,
           displayName: currentUser.displayName || '',
           photoURL: currentUser.photoURL || '',
+          googlePhotoURL: currentUser.photoURL || '',
           rollNumber: '',
           branch: '',
           semester: '',
@@ -71,6 +88,9 @@ export function AuthProvider({ children }) {
   // Listen to auth state changes
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      if (currentUser) {
+        currentUser.role = getUserRole(currentUser.email)
+      }
       setUser(currentUser)
       if (currentUser) {
         await fetchUserProfile(currentUser)
@@ -143,7 +163,7 @@ export function AuthProvider({ children }) {
     }
   }
 
-  // Update user profile
+  // Update user profile (also syncs avatar/name to squad member doc)
   const updateUserProfile = async (data) => {
     if (!user) return { success: false, error: 'Not authenticated' }
 
@@ -156,6 +176,24 @@ export function AuthProvider({ children }) {
       }
       await updateDoc(userRef, updateData)
       setUserProfile(prev => ({ ...prev, ...updateData }))
+
+      const targetGroupId = data.groupId !== undefined ? data.groupId : userProfile?.groupId
+      if (targetGroupId) {
+        const memberSync = {}
+        if (data.displayName !== undefined) memberSync.displayName = data.displayName
+        if (data.photoURL !== undefined) memberSync.photoURL = data.photoURL
+        if (data.branch !== undefined) memberSync.branch = data.branch
+        if (data.semester !== undefined) memberSync.semester = data.semester
+        if (data.rollNumber !== undefined) memberSync.rollNumber = data.rollNumber
+        if (Object.keys(memberSync).length > 0) {
+          await setDoc(
+            doc(db, 'groups', targetGroupId, 'members', user.uid),
+            { ...memberSync, updatedAt: serverTimestamp() },
+            { merge: true }
+          ).catch(() => {})
+        }
+      }
+
       return { success: true }
     } catch (err) {
       setError(err.message)
@@ -297,9 +335,14 @@ export function AuthProvider({ children }) {
     }
   }
 
+  const role = user ? getUserRole(user.email) : 'member'
+  const isAdmin = role === 'admin'
+
   const value = {
     user,
     userProfile,
+    role,
+    isAdmin,
     loading,
     error,
     signUp,
