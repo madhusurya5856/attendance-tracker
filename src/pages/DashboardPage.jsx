@@ -360,103 +360,7 @@ ${safeMsg}
         />
       </div>
 
-      {/* Semester 70/93 Progress Bar + Live Tomorrow's Impact Card */}
-      <div className="grid lg:grid-cols-2 gap-4">
-        {/* Live Tomorrow's Impact Card */}
-        <Card className="p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="font-semibold text-dark-900 dark:text-dark-100">Live "Tomorrow's Impact"</h3>
-              <p className="text-xs text-dark-500 dark:text-dark-400">
-                Real-time +1% / -3% effect on your {stats.presentDays}/{stats.workingDays} record
-              </p>
-            </div>
-            <StatusBadge percentage={stats.percentage} />
-          </div>
-
-          <div className="grid sm:grid-cols-2 gap-3">
-            <div className="p-4 rounded-2xl bg-primary-50 dark:bg-primary-900/20 border border-primary-200 dark:border-primary-800">
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-xs font-medium text-primary-700 dark:text-primary-300 uppercase tracking-wide">
-                  If Present Tomorrow
-                </span>
-                <TrendingUp className="w-4 h-4 text-primary-600 dark:text-primary-400" />
-              </div>
-              <p className="text-2xl font-bold text-primary-700 dark:text-primary-300">
-                {stats.ifPresentPct.toFixed(2)}%
-              </p>
-              <p className="text-sm font-semibold text-primary-600 dark:text-primary-400 mt-1">
-                {formatDelta(stats.gainIfPresent)} ({stats.presentDays + 1}/{stats.workingDays + 1})
-              </p>
-            </div>
-
-            <div className="p-4 rounded-2xl bg-danger-50 dark:bg-danger-900/20 border border-danger-200 dark:border-danger-800">
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-xs font-medium text-danger-700 dark:text-danger-300 uppercase tracking-wide">
-                  If Absent Tomorrow
-                </span>
-                <TrendingDown className="w-4 h-4 text-danger-600 dark:text-danger-400" />
-              </div>
-              <p className="text-2xl font-bold text-danger-700 dark:text-danger-300">
-                {stats.ifAbsentPct.toFixed(2)}%
-              </p>
-              <p className="text-sm font-semibold text-danger-600 dark:text-danger-400 mt-1">
-                {formatDelta(stats.dropIfAbsent)} ({stats.presentDays}/{stats.workingDays + 1})
-              </p>
-            </div>
-          </div>
-        </Card>
-
-        {/* Semester Cap 70/93 Progress + 75% Safe-Zone / Recovery */}
-        <Card className="p-5 flex flex-col justify-between gap-4">
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <h3 className="font-semibold text-dark-900 dark:text-dark-100">
-                Semester Cap Progress ({stats.totalSemesterDays} Days)
-              </h3>
-              <span className="text-sm font-bold text-primary-600 dark:text-primary-400">
-                {stats.presentDays} / {stats.minDaysNeeded} min days
-              </span>
-            </div>
-            <ProgressBar
-              percentage={semTargetProgress}
-              height={10}
-              showLabel
-              label={`Working days conducted: ${stats.workingDays}/${stats.totalSemesterDays} • Remaining: ${stats.remainingWorkingDays}`}
-            />
-          </div>
-
-          {stats.percentage >= 75 ? (
-            <div className="p-3.5 rounded-xl bg-primary-50 dark:bg-primary-900/20 border border-primary-200 dark:border-primary-800 flex items-center justify-between gap-3">
-              <div className="flex items-start gap-2.5">
-                <CheckCircle className="w-5 h-5 text-primary-600 dark:text-primary-400 flex-shrink-0 mt-0.5" />
-                <p className="text-sm font-medium text-primary-800 dark:text-primary-200">
-                  <strong>Safe Zone:</strong> You can take{' '}
-                  <strong>{stats.safeLeaves} consecutive leave{stats.safeLeaves === 1 ? '' : 's'}</strong> and stay at 75%.
-                </p>
-              </div>
-              <Button variant="outline" size="sm" onClick={() => setShowSimulator(true)}>
-                Simulate
-              </Button>
-            </div>
-          ) : (
-            <div className="p-3.5 rounded-xl bg-danger-50 dark:bg-danger-900/20 border border-danger-200 dark:border-danger-800 flex items-center justify-between gap-3">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="w-5 h-5 text-danger-600 dark:text-danger-400 flex-shrink-0 mt-0.5" />
-                <p className="text-sm font-medium text-danger-800 dark:text-danger-200">
-                  <strong>Condonation / Fine Risk:</strong> Attend the next{' '}
-                  <strong>{stats.recoveryDays} working day{stats.recoveryDays === 1 ? '' : 's'}</strong> continuously to reach 75%.
-                </p>
-              </div>
-              <Button variant="danger" size="sm" onClick={() => setShowSimulator(true)}>
-                Plan
-              </Button>
-            </div>
-          )}
-        </Card>
-      </div>
-
-      {/* 1-Tap Daily Check-In + Quick Sync from College Portal */}
+      {/* 1-Tap Daily Check-In + Quick Sync from College Portal (Placed right after Present Streak for daily access) */}
       <div className="grid lg:grid-cols-3 gap-4">
         {/* 1-Tap Daily Check-In */}
         <Card className="lg:col-span-2 p-0 overflow-hidden">
@@ -464,19 +368,19 @@ ${safeMsg}
             <div>
               <h3 className="font-semibold text-dark-900 dark:text-dark-100">1-Tap Daily Check-In</h3>
               <p className="text-xs text-dark-500 dark:text-dark-400">
-                Strict day-based check-in: Present (+1), Absent (+1 Working Day), or College Holiday (No Change)
+                Present (+1 Day), Absent (+1 Working Day), or College Holiday (No Change)
               </p>
             </div>
             <Badge variant="outline">{formatDate(selectedDate, { weekday: 'long', day: 'numeric', month: 'short' })}</Badge>
           </div>
 
-          <div className="p-4 space-y-4">
-            {/* Week Strip */}
-            <div className="flex items-center justify-between gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setWeekOffset(w => w - 1)} aria-label="Previous week">
+          <div className="p-3 sm:p-4 space-y-4">
+            {/* Week Strip (7 equal columns so all days fit cleanly on mobile) */}
+            <div className="flex items-center gap-1 sm:gap-2">
+              <Button variant="ghost" size="sm" className="px-1.5 sm:px-2.5 flex-shrink-0" onClick={() => setWeekOffset(w => w - 1)} aria-label="Previous week">
                 <ChevronLeft className="w-4 h-4" />
               </Button>
-              <div className="flex gap-1.5 overflow-x-auto py-1">
+              <div className="grid grid-cols-7 gap-1 sm:gap-2 flex-1 min-w-0">
                 {weekDates.map(date => {
                   const dObj = parseLocalDate(date)
                   const rec = dailyRecords.find(r => r.date === date)
@@ -495,7 +399,7 @@ ${safeMsg}
                       type="button"
                       onClick={() => setSelectedDate(date)}
                       className={cn(
-                        'w-14 h-16 rounded-xl flex flex-col items-center justify-center transition-all relative flex-shrink-0 text-xs font-medium',
+                        'py-2 px-0.5 sm:px-1 rounded-xl flex flex-col items-center justify-center transition-all relative min-w-0 text-[10px] sm:text-xs font-medium',
                         date === selectedDate
                           ? 'bg-primary-600 text-white shadow-lg shadow-primary-500/25'
                           : holidayName && !rec
@@ -506,29 +410,29 @@ ${safeMsg}
                       )}
                       aria-pressed={date === selectedDate}
                     >
-                      <span>{dObj.toLocaleDateString('en-IN', { weekday: 'short' })}</span>
-                      <span className="text-xl font-bold leading-tight">{dObj.getDate()}</span>
-                      {dotColor && <span className={cn('w-1.5 h-1.5 rounded-full mt-0.5', dotColor)} />}
+                      <span className="truncate">{dObj.toLocaleDateString('en-IN', { weekday: 'short' })}</span>
+                      <span className="text-base sm:text-xl font-bold leading-tight">{dObj.getDate()}</span>
+                      <span className={cn('w-1.5 h-1.5 rounded-full mt-0.5', dotColor || 'bg-transparent')} />
                     </button>
                   )
                 })}
               </div>
-              <Button variant="ghost" size="sm" onClick={() => setWeekOffset(w => w + 1)} aria-label="Next week">
+              <Button variant="ghost" size="sm" className="px-1.5 sm:px-2.5 flex-shrink-0" onClick={() => setWeekOffset(w => w + 1)} aria-label="Next week">
                 <ChevronRight className="w-4 h-4" />
               </Button>
             </div>
 
             {preMarkedHoliday && (
-              <div className="p-3 rounded-xl bg-info-50 dark:bg-info-900/20 border border-info-200 dark:border-info-800 flex items-center justify-between text-sm text-info-800 dark:text-info-200">
+              <div className="p-3 rounded-xl bg-info-50 dark:bg-info-900/20 border border-info-200 dark:border-info-800 flex items-center justify-between text-xs sm:text-sm text-info-800 dark:text-info-200">
                 <span className="flex items-center gap-2">
-                  <Coffee className="w-4 h-4" />
-                  Pre-marked Holiday: <strong>{preMarkedHoliday}</strong> (excluded automatically unless you log attendance)
+                  <Coffee className="w-4 h-4 flex-shrink-0" />
+                  <span>Pre-marked Holiday: <strong>{preMarkedHoliday}</strong> (excluded automatically)</span>
                 </span>
               </div>
             )}
 
             {/* 1-Tap Buttons */}
-            <div className="grid sm:grid-cols-3 gap-3">
+            <div className="grid sm:grid-cols-3 gap-2.5 sm:gap-3">
               <Button
                 size="lg"
                 variant={selectedStatus === 'present' ? 'primary' : 'outline'}
@@ -582,7 +486,7 @@ ${safeMsg}
         </Card>
 
         {/* Quick Sync Input from College Portal */}
-        <Card className="p-5 flex flex-col justify-between">
+        <Card className="p-4 sm:p-5 flex flex-col justify-between">
           <div>
             <div className="flex items-center gap-2 mb-1">
               <RefreshCw className="w-4 h-4 text-primary-600 dark:text-primary-400" />
@@ -614,6 +518,102 @@ ${safeMsg}
               </Button>
             </form>
           </div>
+        </Card>
+      </div>
+
+      {/* Semester 70/93 Progress Bar + Live Tomorrow's Impact Card */}
+      <div className="grid lg:grid-cols-2 gap-4">
+        {/* Live Tomorrow's Impact Card */}
+        <Card className="p-4 sm:p-5">
+          <div className="flex items-start sm:items-center justify-between gap-2 flex-wrap mb-4">
+            <div>
+              <h3 className="font-semibold text-dark-900 dark:text-dark-100">Live "Tomorrow's Impact"</h3>
+              <p className="text-xs text-dark-500 dark:text-dark-400">
+                Real-time +1% / -3% effect on your {stats.presentDays}/{stats.workingDays} record
+              </p>
+            </div>
+            <StatusBadge percentage={stats.percentage} compact />
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-3">
+            <div className="p-4 rounded-2xl bg-primary-50 dark:bg-primary-900/20 border border-primary-200 dark:border-primary-800">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-xs font-medium text-primary-700 dark:text-primary-300 uppercase tracking-wide">
+                  If Present Tomorrow
+                </span>
+                <TrendingUp className="w-4 h-4 text-primary-600 dark:text-primary-400" />
+              </div>
+              <p className="text-2xl font-bold text-primary-700 dark:text-primary-300">
+                {stats.ifPresentPct.toFixed(2)}%
+              </p>
+              <p className="text-sm font-semibold text-primary-600 dark:text-primary-400 mt-1">
+                {formatDelta(stats.gainIfPresent)} ({stats.presentDays + 1}/{stats.workingDays + 1})
+              </p>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-danger-50 dark:bg-danger-900/20 border border-danger-200 dark:border-danger-800">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-xs font-medium text-danger-700 dark:text-danger-300 uppercase tracking-wide">
+                  If Absent Tomorrow
+                </span>
+                <TrendingDown className="w-4 h-4 text-danger-600 dark:text-danger-400" />
+              </div>
+              <p className="text-2xl font-bold text-danger-700 dark:text-danger-300">
+                {stats.ifAbsentPct.toFixed(2)}%
+              </p>
+              <p className="text-sm font-semibold text-danger-600 dark:text-danger-400 mt-1">
+                {formatDelta(stats.dropIfAbsent)} ({stats.presentDays}/{stats.workingDays + 1})
+              </p>
+            </div>
+          </div>
+        </Card>
+
+        {/* Semester Cap 70/93 Progress + 75% Safe-Zone / Recovery */}
+        <Card className="p-4 sm:p-5 flex flex-col justify-between gap-4">
+          <div>
+            <div className="flex items-center justify-between mb-2 gap-2">
+              <h3 className="font-semibold text-dark-900 dark:text-dark-100">
+                Semester Cap Progress ({stats.totalSemesterDays} Days)
+              </h3>
+              <span className="text-sm font-bold text-primary-600 dark:text-primary-400 whitespace-nowrap">
+                {stats.presentDays} / {stats.minDaysNeeded} min days
+              </span>
+            </div>
+            <ProgressBar
+              percentage={semTargetProgress}
+              height={10}
+              showLabel
+              label={`Working days conducted: ${stats.workingDays}/${stats.totalSemesterDays} • Remaining: ${stats.remainingWorkingDays}`}
+            />
+          </div>
+
+          {stats.percentage >= 75 ? (
+            <div className="p-3.5 rounded-xl bg-primary-50 dark:bg-primary-900/20 border border-primary-200 dark:border-primary-800 flex items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <CheckCircle className="w-5 h-5 text-primary-600 dark:text-primary-400 flex-shrink-0 mt-0.5" />
+                <p className="text-sm font-medium text-primary-800 dark:text-primary-200">
+                  <strong>Safe Zone:</strong> You can take{' '}
+                  <strong>{stats.safeLeaves} consecutive leave{stats.safeLeaves === 1 ? '' : 's'}</strong> and stay at 75%.
+                </p>
+              </div>
+              <Button variant="outline" size="sm" className="flex-shrink-0" onClick={() => setShowSimulator(true)}>
+                Simulate
+              </Button>
+            </div>
+          ) : (
+            <div className="p-3.5 rounded-xl bg-danger-50 dark:bg-danger-900/20 border border-danger-200 dark:border-danger-800 flex items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-5 h-5 text-danger-600 dark:text-danger-400 flex-shrink-0 mt-0.5" />
+                <p className="text-sm font-medium text-danger-800 dark:text-danger-200">
+                  <strong>Condonation / Fine Risk:</strong> Attend the next{' '}
+                  <strong>{stats.recoveryDays} working day{stats.recoveryDays === 1 ? '' : 's'}</strong> continuously to reach 75%.
+                </p>
+              </div>
+              <Button variant="danger" size="sm" className="flex-shrink-0" onClick={() => setShowSimulator(true)}>
+                Plan
+              </Button>
+            </div>
+          )}
         </Card>
       </div>
 

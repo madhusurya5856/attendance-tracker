@@ -208,58 +208,66 @@ export function LeaderboardPage() {
 
 function Podium({ topThree, currentUserId }) {
   const positions = [
-    { rank: 2, offset: 'top-4', width: 'w-40', height: 'h-48', bg: 'bg-gray-200 dark:bg-gray-700', textColor: 'text-gray-700 dark:text-gray-300', icon: '🥈' },
-    { rank: 1, offset: '', width: 'w-48', height: 'h-60', bg: 'bg-gradient-to-b from-yellow-300 to-yellow-400 dark:from-yellow-500 dark:to-yellow-600', textColor: 'text-white', icon: '🥇' },
-    { rank: 3, offset: 'top-4', width: 'w-40', height: 'h-48', bg: 'bg-amber-300 dark:bg-amber-700', textColor: 'text-amber-900 dark:text-amber-100', icon: '🥉' }
+    { rank: 2, offset: 'mt-4 sm:mt-6', height: 'min-h-[155px] sm:h-48', bg: 'bg-gray-200 dark:bg-gray-700', textColor: 'text-gray-800 dark:text-gray-100', icon: '🥈' },
+    { rank: 1, offset: '', height: 'min-h-[175px] sm:h-56', bg: 'bg-gradient-to-b from-yellow-300 to-yellow-500 dark:from-yellow-500 dark:to-yellow-600', textColor: 'text-gray-950 dark:text-white', icon: '🥇' },
+    { rank: 3, offset: 'mt-4 sm:mt-6', height: 'min-h-[155px] sm:h-48', bg: 'bg-amber-200 dark:bg-amber-700', textColor: 'text-amber-950 dark:text-amber-50', icon: '🥉' }
   ]
 
   return (
-    <div className="relative py-8">
-      <div className="flex items-end justify-center gap-4 sm:gap-8 px-4">
+    <div className="relative pt-10 pb-4 overflow-hidden rounded-2xl">
+      <div className="grid grid-cols-3 items-end gap-2 sm:gap-6 max-w-2xl mx-auto px-1 sm:px-4">
         {positions.map((pos) => {
           const member = topThree.find(m => m.rank === pos.rank)
-          if (!member) return null
+          if (!member) return <div key={pos.rank} />
 
           return (
-            <div key={pos.rank} className={cn('relative flex flex-col items-center', pos.offset)}>
-              {/* Rank Badge */}
-              <div className="absolute -top-10 left-1/2 -translate-x-1/2 text-3xl">
+            <div key={pos.rank} className={cn('relative flex flex-col items-center min-w-0', pos.offset)}>
+              {/* Rank Medal */}
+              <div className="text-2xl sm:text-3xl mb-4 sm:mb-5 z-10">
                 {pos.icon}
               </div>
 
               {/* Avatar Platform */}
               <div className={cn(
                 'relative w-full flex flex-col items-center',
-                pos.width, pos.height, pos.bg, pos.textColor,
-                'rounded-t-2xl rounded-b-none shadow-lg'
+                pos.height, pos.bg, pos.textColor,
+                'rounded-t-2xl shadow-lg px-1.5 sm:px-3 pt-8 sm:pt-10 pb-3'
               )}>
-                <div className="absolute -top-6 left-1/2 -translate-x-1/2">
+                <div className="absolute -top-5 sm:-top-7 left-1/2 -translate-x-1/2">
                   <Avatar
                     src={member.userProfile?.photoURL}
                     name={member.userProfile?.displayName}
-                    size="xl"
+                    size="md"
+                    className="sm:w-16 sm:h-16"
                     status={member.stats.percentage >= 75 ? 'online' : 'away'}
                   />
                 </div>
 
-                <div className="flex-1 w-full flex flex-col items-center justify-end p-4 pb-6">
-                  <p className="font-bold text-lg truncate w-full px-2 text-center">
+                <div className="flex-1 w-full flex flex-col items-center justify-end text-center min-w-0">
+                  <p className="font-bold text-xs sm:text-base truncate w-full">
                     {member.userProfile?.displayName}
                   </p>
-                  <p className="text-xs opacity-80 mt-0.5">
-                    {member.stats.attended}/{member.stats.conducted} days • {Math.max(0, member.stats.leavesLeft ?? 23)} leaves left
+                  <p className="text-[10px] sm:text-xs opacity-85 mt-0.5 truncate w-full">
+                    {member.stats.attended}/{member.stats.conducted}d • {Math.max(0, member.stats.leavesLeft ?? 23)} left
                   </p>
-                  <div className="mt-2 flex flex-col items-center gap-1">
-                    <span className="text-2xl font-bold">{member.stats.percentage.toFixed(1)}%</span>
-                    <StatusBadge percentage={member.stats.percentage} showIcon={false} compact />
+                  <div className="mt-1.5 flex flex-col items-center gap-1 w-full">
+                    <span className="text-base sm:text-2xl font-bold leading-none">
+                      {member.stats.percentage.toFixed(1)}%
+                    </span>
+                    <StatusBadge
+                      percentage={member.stats.percentage}
+                      showIcon={false}
+                      compact
+                      className="text-[10px] sm:text-xs px-1.5 py-0.5 max-w-full truncate"
+                    />
                   </div>
                 </div>
               </div>
 
               {/* Current User Indicator */}
               {member.uid === currentUserId && (
-                <div className="absolute -bottom-3 left-1/2 -translate-x-1/2">
-                  <span className="bg-primary-600 text-white text-xs px-2 py-0.5 rounded-full font-medium">
+                <div className="mt-1.5">
+                  <span className="bg-primary-600 text-white text-[10px] sm:text-xs px-2 py-0.5 rounded-full font-medium">
                     You
                   </span>
                 </div>
@@ -269,7 +277,7 @@ function Podium({ topThree, currentUserId }) {
         })}
       </div>
 
-      {/* Confetti/Decoration */}
+      {/* Decoration */}
       <div className="absolute top-0 left-0 right-0 h-20 bg-gradient-to-b from-primary-500/10 to-transparent rounded-t-2xl pointer-events-none" />
     </div>
   )
@@ -310,15 +318,15 @@ function LeaderboardRow({ member, rank, isTop3, isCurrentUser }) {
         </p>
       </div>
 
-      <div className="flex flex-col items-end gap-1">
-        <div className="text-right flex items-center gap-2">
-          <StatusBadge percentage={member.stats.percentage} showIcon={false} />
-          <p className={cn('text-xl font-bold', member.stats.percentage >= 75 ? 'text-primary-600' : 'text-danger-600')}>
+      <div className="flex flex-col items-end gap-1 flex-shrink-0">
+        <div className="text-right flex items-center gap-1.5 flex-wrap justify-end">
+          <StatusBadge percentage={member.stats.percentage} showIcon={false} compact className="hidden sm:inline-flex" />
+          <p className={cn('text-lg sm:text-xl font-bold', member.stats.percentage >= 75 ? 'text-primary-600' : 'text-danger-600')}>
             {member.stats.percentage.toFixed(1)}%
           </p>
         </div>
-        <div className="text-xs text-dark-500 dark:text-dark-400">
-          {member.stats.attended}/{member.stats.conducted} days • {leavesLeft} leaves left
+        <div className="text-[11px] sm:text-xs text-dark-500 dark:text-dark-400">
+          {member.stats.attended}/{member.stats.conducted}d • {leavesLeft} left
         </div>
       </div>
     </div>
