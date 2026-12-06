@@ -57,36 +57,33 @@ export async function requestNotificationToken() {
     return { success: false, error: 'Notifications are not supported in this browser.' }
   }
 
-  const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY
-  if (!vapidKey) {
-    return {
-      success: false,
-      error: 'Missing VITE_FIREBASE_VAPID_KEY. Add your Web Push VAPID key in .env / Vercel.'
-    }
-  }
-
   try {
     const permission = await Notification.requestPermission()
     if (permission !== 'granted') {
       return { success: false, error: 'Notification permission was denied.' }
     }
 
-    const messaging = await getMessagingInstance()
-    if (!messaging) {
-      return { success: false, error: 'Firebase Cloud Messaging is not supported on this device/browser.' }
+    const registration = await registerServiceWorker()
+    const vapidKey = import.meta.env.VITE_FIREBASE_VAPID_KEY
+    if (!vapidKey) {
+      return { success: true, token: null, localOnly: true }
     }
 
-    const registration = await registerServiceWorker()
+    const messaging = await getMessagingInstance()
+    if (!messaging) {
+      return { success: true, token: null, localOnly: true }
+    }
+
     const token = await getToken(messaging, {
       vapidKey,
       serviceWorkerRegistration: registration || undefined
     })
 
     if (!token) {
-      return { success: false, error: 'Could not retrieve FCM device token.' }
+      return { success: true, token: null, localOnly: true }
     }
 
-    return { success: true, token }
+    return { success: true, token, localOnly: false }
   } catch (err) {
     return { success: false, error: err?.message || 'Failed to enable notifications.' }
   }

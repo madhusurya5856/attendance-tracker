@@ -190,11 +190,12 @@ export function DashboardPage() {
   }
 
   const buildShareText = () => {
+    const studentName = userProfile?.displayName || 'Student'
     const safeMsg = stats.percentage >= 75
       ? `✅ Safe Zone: Can take ${stats.safeLeaves} more leave${stats.safeLeaves === 1 ? '' : 's'} & stay ≥ 75%`
       : `🚨 Condonation Risk: Need ${stats.recoveryDays} consecutive working day${stats.recoveryDays === 1 ? '' : 's'} to reach 75%`
 
-    return `📊 Attendance Tracker — ${semesterConfig?.semesterName || 'Semester'}
+    return `👤 ${studentName} — Attendance Tracker (${semesterConfig?.semesterName || 'Semester'})
 ${stats.status.icon} ${stats.percentage.toFixed(2)}% (${stats.status.label})
 📅 Present / Working: ${stats.presentDays} / ${stats.workingDays} days
 🎯 75% Sem Target: ${stats.presentDays}/${stats.minDaysNeeded} days (of ${stats.totalSemesterDays})
@@ -424,7 +425,7 @@ ${safeMsg}
                 </Badge>
               </div>
               <p className="text-xs text-dark-500 dark:text-dark-400 mt-0.5">
-                Formula: (P / W) × 100 • {stats.remainingWorkingDays} working days left in semester
+                {stats.remainingWorkingDays} working days left in semester
               </p>
             </div>
           </div>
@@ -519,10 +520,8 @@ ${safeMsg}
         />
       </div>
 
-      {/* 1-Tap Daily Check-In + Quick Sync from College Portal (Right after Present Streak for easy daily access) */}
-      <div className="grid lg:grid-cols-3 gap-4">
-        {/* 1-Tap Daily Check-In */}
-        <Card className="lg:col-span-2 p-0 overflow-hidden">
+      {/* 1-Tap Daily Check-In (Right after Present Streak for easy daily access) */}
+      <Card className="p-0 overflow-hidden">
           <div className="p-4 border-b border-dark-100 dark:border-dark-800 flex items-center justify-between flex-wrap gap-2">
             <div>
               <h3 className="font-semibold text-dark-900 dark:text-dark-100">1-Tap Daily Check-In</h3>
@@ -666,42 +665,6 @@ ${safeMsg}
           </div>
         </Card>
 
-        {/* Quick Sync Input from College Portal */}
-        <Card className="p-5 flex flex-col justify-between">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <RefreshCw className="w-4 h-4 text-primary-600 dark:text-primary-400" />
-              <h3 className="font-semibold text-dark-900 dark:text-dark-100">Quick Portal Sync</h3>
-            </div>
-            <p className="text-xs text-dark-500 dark:text-dark-400 mb-4">
-              Match your exact college portal numbers anytime.
-            </p>
-
-            <form onSubmit={handleQuickSync} className="space-y-3">
-              <Input
-                label="Working Days Conducted (W)"
-                type="number"
-                min="0"
-                max="365"
-                value={syncForm.workingDays}
-                onChange={(e) => setSyncForm(prev => ({ ...prev, workingDays: e.target.value }))}
-              />
-              <Input
-                label="Days Present (P)"
-                type="number"
-                min="0"
-                max="365"
-                value={syncForm.presentDays}
-                onChange={(e) => setSyncForm(prev => ({ ...prev, presentDays: e.target.value }))}
-              />
-              <Button type="submit" fullWidth loading={syncing} leftIcon={<RefreshCw className="w-4 h-4" />}>
-                Sync Portal Numbers
-              </Button>
-            </form>
-          </div>
-        </Card>
-      </div>
-
       {/* Semester 70/93 Progress Bar + Live Tomorrow's Impact Card */}
       <div className="grid lg:grid-cols-2 gap-4">
         {/* Live Tomorrow's Impact Card */}
@@ -840,6 +803,41 @@ ${safeMsg}
       {/* Admin Controls — Mark Attendance for Friend */}
       {isAdmin && <AdminFriendAttendancePanel />}
 
+      {/* Quick Sync Input from College Portal */}
+      <Card className="p-5 flex flex-col justify-between">
+        <div>
+          <div className="flex items-center gap-2 mb-1">
+            <RefreshCw className="w-4 h-4 text-primary-600 dark:text-primary-400" />
+            <h3 className="font-semibold text-dark-900 dark:text-dark-100">Quick Portal Sync</h3>
+          </div>
+          <p className="text-xs text-dark-500 dark:text-dark-400 mb-4">
+            Match your exact college portal numbers anytime.
+          </p>
+
+          <form onSubmit={handleQuickSync} className="grid sm:grid-cols-3 gap-3 items-end">
+            <Input
+              label="Working Days Conducted (W)"
+              type="number"
+              min="0"
+              max="365"
+              value={syncForm.workingDays}
+              onChange={(e) => setSyncForm(prev => ({ ...prev, workingDays: e.target.value }))}
+            />
+            <Input
+              label="Days Present (P)"
+              type="number"
+              min="0"
+              max="365"
+              value={syncForm.presentDays}
+              onChange={(e) => setSyncForm(prev => ({ ...prev, presentDays: e.target.value }))}
+            />
+            <Button type="submit" fullWidth loading={syncing} leftIcon={<RefreshCw className="w-4 h-4" />}>
+              Sync Portal Numbers
+            </Button>
+          </form>
+        </div>
+      </Card>
+
       {/* Semester Cap Modal (Admin Only) */}
       {isAdmin && (
         <Modal
@@ -971,7 +969,12 @@ ${safeMsg}
       >
         <div className="space-y-4">
           <div ref={shareCardRef} className="p-6 bg-white dark:bg-dark-900 rounded-2xl border border-dark-100 dark:border-dark-800 max-w-md mx-auto text-center">
-            <h2 className="text-xl font-bold text-dark-900 dark:text-dark-100 mb-1">Attendance Tracker</h2>
+            <h2 className="text-xl font-bold text-dark-900 dark:text-dark-100 mb-0.5">
+              {userProfile?.displayName || 'Student'}
+            </h2>
+            <p className="text-xs font-semibold uppercase tracking-wider text-primary-600 dark:text-primary-400 mb-1">
+              Attendance Tracker
+            </p>
             <p className="text-dark-500 dark:text-dark-400 text-sm mb-4">
               {semesterConfig?.semesterName || 'Semester Stats'} • {stats.totalSemesterDays}-Day Cap
             </p>

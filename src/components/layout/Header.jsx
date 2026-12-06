@@ -137,13 +137,13 @@ export function Header() {
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="gap-1.5 px-2 ml-1"
+                  className="gap-1 px-2 ml-1 rounded-full bg-dark-100/70 dark:bg-dark-800/70 hover:bg-dark-200/80 dark:hover:bg-dark-700/80"
                   onClick={() => setUserMenuOpen(!userMenuOpen)}
                   aria-expanded={userMenuOpen}
                   aria-haspopup="true"
                   aria-label="Account menu"
                 >
-                  <span className="hidden sm:block text-sm font-medium text-dark-700 dark:text-dark-300">
+                  <span className="max-w-[96px] sm:max-w-[160px] truncate text-xs sm:text-sm font-semibold text-dark-800 dark:text-dark-100">
                     {userProfile?.displayName || 'User'}
                   </span>
                   {isAdmin && (
@@ -151,7 +151,7 @@ export function Header() {
                       Admin
                     </Badge>
                   )}
-                  <ChevronDown className="w-4 h-4 hidden sm:block" />
+                  <ChevronDown className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-dark-500 dark:text-dark-400 flex-shrink-0" />
                 </Button>
 
                 {userMenuOpen && (

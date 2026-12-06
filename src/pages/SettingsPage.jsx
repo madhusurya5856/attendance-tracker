@@ -30,7 +30,11 @@ export function SettingsPage() {
       setPushPerm(Notification.permission)
     }
     if (res.success) {
-      toastSuccess('Phone push notifications enabled!')
+      toastSuccess(
+        res.localOnly
+          ? 'Browser notifications enabled for daily & condonation alerts!'
+          : 'Phone push notifications enabled!'
+      )
     } else {
       toastError(res.error || 'Could not enable push notifications')
     }

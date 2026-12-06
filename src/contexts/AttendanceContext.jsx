@@ -530,16 +530,15 @@ export function AttendanceProvider({ children }) {
     if (!res.success) return res
 
     try {
-      await setDoc(
-        doc(db, 'users', user.uid),
-        {
-          fcmTokens: arrayUnion(res.token),
-          notificationsEnabled: true,
-          updatedAt: serverTimestamp()
-        },
-        { merge: true }
-      )
-      return { success: true, token: res.token }
+      const updates = {
+        notificationsEnabled: true,
+        updatedAt: serverTimestamp()
+      }
+      if (res.token) {
+        updates.fcmTokens = arrayUnion(res.token)
+      }
+      await setDoc(doc(db, 'users', user.uid), updates, { merge: true })
+      return { success: true, token: res.token, localOnly: Boolean(res.localOnly) }
     } catch (err) {
       return { success: false, error: err.message }
     }
