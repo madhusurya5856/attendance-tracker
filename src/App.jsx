@@ -1,4 +1,4 @@
-import React, { Component, Suspense, lazy } from 'react'
+import React, { Component, Suspense, lazy, useEffect } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { useAuth } from './contexts/AuthContext'
 import { LoadingScreen } from './components/ui/LoadingScreen'
@@ -30,7 +30,7 @@ class AppErrorBoundary extends Component {
     }
   }
 
-  handleClearCacheAndReload = () => {
+  handleClearCacheAndReload = async () => {
     try {
       Object.keys(localStorage).forEach((k) => {
         if (k.startsWith('att_snapshot_') || k.startsWith('user_profile_cache_')) {
@@ -38,6 +38,14 @@ class AppErrorBoundary extends Component {
         }
       })
       sessionStorage.removeItem('chunk_reload_attempted')
+      if ('caches' in window) {
+        const names = await caches.keys()
+        await Promise.all(names.map(n => caches.delete(n)))
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations()
+        await Promise.all(regs.map(r => r.update().catch(() => {})))
+      }
     } catch {
       // Ignore storage errors
     }
@@ -134,6 +142,12 @@ function PublicRoute({ children }) {
 
 function AppRoutes() {
   const { loading } = useAuth()
+
+  useEffect(() => {
+    if (!loading && typeof window !== 'undefined') {
+      sessionStorage.removeItem('chunk_reload_attempted')
+    }
+  }, [loading])
 
   if (loading) {
     return <LoadingScreen message="Loading..." />

@@ -24,7 +24,7 @@ function inlineBuildCssPlugin() {
           const linkRegex = new RegExp(`<link[^>]*href=["']/?${fileName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["'][^>]*>`, 'i')
           if (linkRegex.test(html)) {
             html = html.replace(linkRegex, `<style>${cssContent}</style>`)
-            delete bundle[fileName]
+            // Keep asset in bundle so Vite lazy-chunk __vite__mapDeps CSS preloads return 200 OK instead of 404
           }
         }
       }
