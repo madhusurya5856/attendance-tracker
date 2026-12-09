@@ -142,7 +142,7 @@
   }
 
   .badge-gold {
-    @apply badge bg-gradient-to-r from-warning-400 to-warning-600 text-white;
+    @apply badge bg-gradient-to-r from-warning-300 via-warning-400 to-warning-500 text-dark-950 font-semibold;
   }
 
   /* Progress ring */
@@ -174,7 +174,7 @@
 
   /* Page container */
   .page-container {
-    @apply min-h-screen bg-gradient-to-br from-dark-50 via-white to-dark-100 dark:from-dark-950 dark:via-dark-900 dark:to-dark-950;
+    @apply min-h-screen overflow-x-clip bg-gradient-to-br from-dark-50 via-white to-dark-100 dark:from-dark-950 dark:via-dark-900 dark:to-dark-950;
   }
 
   /* Loading spinner */
