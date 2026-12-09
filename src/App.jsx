@@ -19,6 +19,7 @@ class AppErrorBoundary extends Component {
     const isChunkError =
       msg.includes('Failed to fetch dynamically imported module') ||
       msg.includes('Importing a module script failed') ||
+      msg.includes('Unable to preload CSS') ||
       msg.includes('ChunkLoadError')
 
     if (isChunkError && typeof window !== 'undefined') {

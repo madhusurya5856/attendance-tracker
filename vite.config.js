@@ -1,42 +1,9 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// Inline small compiled CSS into index.html during production build
-// to eliminate render-blocking stylesheet requests and keep CLS = 0.
-function inlineBuildCssPlugin() {
-  return {
-    name: 'inline-build-css',
-    apply: 'build',
-    enforce: 'post',
-    generateBundle(_options, bundle) {
-      const htmlAsset = bundle['index.html']
-      if (!htmlAsset || htmlAsset.type !== 'asset') return
-
-      let html = typeof htmlAsset.source === 'string'
-        ? htmlAsset.source
-        : new TextDecoder().decode(htmlAsset.source)
-
-      for (const [fileName, asset] of Object.entries(bundle)) {
-        if (fileName.endsWith('.css') && asset.type === 'asset') {
-          const cssContent = typeof asset.source === 'string'
-            ? asset.source
-            : new TextDecoder().decode(asset.source)
-          const linkRegex = new RegExp(`<link[^>]*href=["']/?${fileName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["'][^>]*>`, 'i')
-          if (linkRegex.test(html)) {
-            html = html.replace(linkRegex, `<style>${cssContent}</style>`)
-            // Keep asset in bundle so Vite lazy-chunk __vite__mapDeps CSS preloads return 200 OK instead of 404
-          }
-        }
-      }
-
-      htmlAsset.source = html
-    }
-  }
-}
-
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [react(), inlineBuildCssPlugin()],
+  plugins: [react()],
   server: {
     port: 3000,
     open: true
