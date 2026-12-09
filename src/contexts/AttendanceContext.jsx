@@ -13,7 +13,8 @@ import {
   orderBy,
   serverTimestamp,
   writeBatch,
-  arrayUnion
+  arrayUnion,
+  arrayRemove
 } from 'firebase/firestore'
 import { db, requestNotificationToken, onForegroundMessage, showLocalNotification } from '../lib/firebase'
 import { useAuth } from './AuthContext'
@@ -341,66 +342,81 @@ export function AttendanceProvider({ children }) {
       if (userProfile?.groupId) {
         const groupRef = doc(db, 'groups', userProfile.groupId)
         const groupSnap = await getDoc(groupRef)
-        const groupMeta = groupSnap.exists() ? groupSnap.data() : {}
 
-        const mergedForCalc = { ...loadedGlobal, ...loadedPersonal }
-        const currentDaily = recordsData.filter(r => r.type === 'day' || r.id?.startsWith('day_'))
-        const currentStats = calculateDayBasedStats(currentDaily, mergedForCalc)
-        const currentStreak = calculateStreak(currentDaily)
-        const currentLongest = calculateLongestStreak(currentDaily)
+        if (!groupSnap.exists()) {
+          await updateDoc(doc(db, 'users', user.uid), { groupId: null }).catch(() => {})
+          setGroupMembers([])
+        } else {
+          const groupMeta = groupSnap.data() || {}
+          const membersList = Array.isArray(groupMeta.members) ? groupMeta.members : []
 
-        await setDoc(
-          doc(db, 'groups', userProfile.groupId, 'members', user.uid),
-          {
-            uid: user.uid,
-            displayName: userProfile.displayName || user.displayName || user.email?.split('@')[0] || 'Student',
-            photoURL: userProfile.photoURL || user.photoURL || '',
-            branch: userProfile.branch || '',
-            semester: userProfile.semester || '',
-            rollNumber: userProfile.rollNumber || '',
-            stats: {
-              attended: currentStats.presentDays,
-              conducted: currentStats.workingDays,
-              presentDays: currentStats.presentDays,
-              workingDays: currentStats.workingDays,
-              percentage: currentStats.percentage,
-              streak: currentStreak,
-              longestStreak: currentLongest,
-              leavesLeft: currentStats.remainingLeavesAllowed,
-              totalSemesterDays: currentStats.totalSemesterDays,
-              minDaysNeeded: currentStats.minDaysNeeded
-            },
-            updatedAt: serverTimestamp()
-          },
-          { merge: true }
-        )
+          // If this user was removed from the squad by the owner/admin, clean up their groupId instead of re-adding them
+          if (membersList.length > 0 && !membersList.includes(user.uid)) {
+            await updateDoc(doc(db, 'users', user.uid), { groupId: null }).catch(() => {})
+            setGroupMembers([])
+          } else {
+            const mergedForCalc = { ...loadedGlobal, ...loadedPersonal }
+            const currentDaily = recordsData.filter(r => r.type === 'day' || r.id?.startsWith('day_'))
+            const currentStats = calculateDayBasedStats(currentDaily, mergedForCalc)
+            const currentStreak = calculateStreak(currentDaily)
+            const currentLongest = calculateLongestStreak(currentDaily)
 
-        const membersSnap = await getDocs(collection(db, 'groups', userProfile.groupId, 'members'))
-        const membersData = membersSnap.docs.map(d => {
-          const data = d.data()
-          return {
-            uid: d.id,
-            ...data,
-            userProfile: data,
-            groupName: groupMeta.name || 'Squad',
-            inviteCode: groupMeta.inviteCode || '',
-            ownerId: groupMeta.ownerId || '',
-            stats: data.stats || {
-              attended: 0,
-              conducted: 0,
-              presentDays: 0,
-              workingDays: 0,
-              percentage: 100,
-              streak: 0,
-              longestStreak: 0,
-              leavesLeft: 23,
-              totalSemesterDays: 93,
-              minDaysNeeded: 70
-            }
+            await setDoc(
+              doc(db, 'groups', userProfile.groupId, 'members', user.uid),
+              {
+                uid: user.uid,
+                displayName: userProfile.displayName || user.displayName || user.email?.split('@')[0] || 'Student',
+                photoURL: userProfile.photoURL || user.photoURL || '',
+                branch: userProfile.branch || '',
+                semester: userProfile.semester || '',
+                rollNumber: userProfile.rollNumber || '',
+                stats: {
+                  attended: currentStats.presentDays,
+                  conducted: currentStats.workingDays,
+                  presentDays: currentStats.presentDays,
+                  workingDays: currentStats.workingDays,
+                  percentage: currentStats.percentage,
+                  streak: currentStreak,
+                  longestStreak: currentLongest,
+                  leavesLeft: currentStats.remainingLeavesAllowed,
+                  totalSemesterDays: currentStats.totalSemesterDays,
+                  minDaysNeeded: currentStats.minDaysNeeded
+                },
+                updatedAt: serverTimestamp()
+              },
+              { merge: true }
+            )
+
+            const membersSnap = await getDocs(collection(db, 'groups', userProfile.groupId, 'members'))
+            const membersData = membersSnap.docs
+              .filter(d => membersList.length === 0 || membersList.includes(d.id))
+              .map(d => {
+                const data = d.data()
+                return {
+                  uid: d.id,
+                  ...data,
+                  userProfile: data,
+                  groupName: groupMeta.name || 'Squad',
+                  inviteCode: groupMeta.inviteCode || '',
+                  ownerId: groupMeta.ownerId || '',
+                  stats: data.stats || {
+                    attended: 0,
+                    conducted: 0,
+                    presentDays: 0,
+                    workingDays: 0,
+                    percentage: 100,
+                    streak: 0,
+                    longestStreak: 0,
+                    leavesLeft: 23,
+                    totalSemesterDays: 93,
+                    minDaysNeeded: 70
+                  }
+                }
+              })
+
+            setGroupMembers(membersData)
           }
-        })
-
-        setGroupMembers(membersData)
+        }
       } else {
         setGroupMembers([])
       }
@@ -575,8 +591,8 @@ export function AttendanceProvider({ children }) {
     return saveSemesterConfig({ events: nextEvents })
   }
 
-  // 1-Tap Daily Check-in: 'present' | 'absent' | 'holiday' | null
-  const logDailyAttendance = async (date, status) => {
+  // 1-Tap Daily Check-in: 'present' | 'half' | 'absent' | 'holiday' | null
+  const logDailyAttendance = async (date, status, extra = {}) => {
     if (!user) return { success: false, error: 'Not authenticated' }
 
     try {
@@ -592,6 +608,7 @@ export function AttendanceProvider({ children }) {
           type: 'day',
           date,
           status,
+          ...(status === 'half' && extra?.session ? { session: extra.session } : {}),
           timestamp: serverTimestamp()
         }
         await setDoc(recordRef, payload)
@@ -608,8 +625,53 @@ export function AttendanceProvider({ children }) {
     }
   }
 
+  // Remove a member from the current squad (Owner or Admin)
+  const removeGroupMember = async (memberUid) => {
+    if (!user || !userProfile?.groupId) {
+      return { success: false, error: 'Not in a squad' }
+    }
+    if (!memberUid || memberUid === user.uid) {
+      return { success: false, error: 'Cannot remove yourself here. Use Leave Squad instead.' }
+    }
+
+    try {
+      const groupId = userProfile.groupId
+      const groupRef = doc(db, 'groups', groupId)
+      const groupSnap = await getDoc(groupRef)
+      const ownerId = groupSnap.exists() ? groupSnap.data()?.ownerId : null
+
+      if (!isAdmin && ownerId !== user.uid) {
+        return { success: false, error: 'Only squad owner or admin can remove members' }
+      }
+
+      // 1. Delete member summary subcollection doc
+      await deleteDoc(doc(db, 'groups', groupId, 'members', memberUid))
+
+      // 2. Remove UID from group members array
+      await updateDoc(groupRef, {
+        members: arrayRemove(memberUid),
+        updatedAt: serverTimestamp()
+      })
+
+      // 3. Clear removed user's groupId (allowed for Admin by firestore.rules; gracefully skipped for non-admin owners)
+      try {
+        await updateDoc(doc(db, 'users', memberUid), {
+          groupId: null,
+          updatedAt: serverTimestamp()
+        })
+      } catch {
+        // Non-admin owner relies on loadData membership verification
+      }
+
+      setGroupMembers(prev => prev.filter(m => m.uid !== memberUid))
+      return { success: true }
+    } catch (err) {
+      return { success: false, error: err.message }
+    }
+  }
+
   // Admin-only: Mark attendance for any squad member on a selected date
-  const adminMarkFriendAttendance = async (friendUid, date, status) => {
+  const adminMarkFriendAttendance = async (friendUid, date, status, extra = {}) => {
     if (!user || !isAdmin) return { success: false, error: 'Admin access required' }
 
     try {
@@ -623,6 +685,7 @@ export function AttendanceProvider({ children }) {
           type: 'day',
           date,
           status,
+          ...(status === 'half' && extra?.session ? { session: extra.session } : {}),
           markedByAdmin: user.email,
           timestamp: serverTimestamp()
         })
@@ -680,8 +743,8 @@ export function AttendanceProvider({ children }) {
   const syncFromPortal = async (workingDaysInput, presentDaysInput) => {
     if (!user) return { success: false, error: 'Not authenticated' }
 
-    const targetW = Math.max(0, parseInt(workingDaysInput, 10) || 0)
-    const targetP = Math.max(0, parseInt(presentDaysInput, 10) || 0)
+    const targetW = Math.round(Math.max(0, parseFloat(workingDaysInput) || 0) * 10) / 10
+    const targetP = Math.round(Math.max(0, parseFloat(presentDaysInput) || 0) * 10) / 10
     if (targetP > targetW) {
       return { success: false, error: 'Present days cannot exceed Working days' }
     }
@@ -1044,6 +1107,7 @@ export function AttendanceProvider({ children }) {
     addCalendarEvent,
     deleteCalendarEvent,
     logDailyAttendance,
+    removeGroupMember,
     adminMarkFriendAttendance,
     syncFromPortal,
     archiveSemester,

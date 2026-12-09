@@ -9,7 +9,7 @@ import { Modal } from '../components/ui/Modal'
 import { Badge, StatusBadge } from '../components/ui/Badge'
 import { ProgressRing } from '../components/ui/ProgressRing'
 import { Skeleton } from '../components/ui/LoadingScreen'
-import { Calendar, Trash2, RotateCcw, ChevronLeft, ChevronRight, CheckCircle, XCircle, Coffee, Plus, BookOpen, Bell, Check } from 'lucide-react'
+import { Calendar, Trash2, RotateCcw, ChevronLeft, ChevronRight, CheckCircle, XCircle, Coffee, Clock, Plus, BookOpen, Bell, Check } from 'lucide-react'
 import { cn, formatDate, getMonthDates, parseLocalDate, toLocalDateString } from '../lib/utils'
 import { getDateMetadata } from '../lib/attendance'
 
@@ -83,12 +83,34 @@ export function HistoryPage() {
     }
   }
 
-  const handleCalendarAction = async (date, status) => {
+  const [confirmClearCalDate, setConfirmClearCalDate] = useState(null)
+
+  const handleCalendarAction = async (date, status, extra = {}) => {
     const existing = dailyRecords.find(r => r.date === date)?.status
-    const nextStatus = existing === status ? null : status
-    const res = await logDailyAttendance(date, nextStatus)
+    const isHalfSwitch = status === 'half' && extra?.session && existing === 'half'
+    if (existing === status && !isHalfSwitch) {
+      toastSuccess(`Already marked ${status === 'half' ? 'Half Day' : status}. Use "Clear Attendance" below to remove it.`)
+      return
+    }
+    const res = await logDailyAttendance(date, status, extra)
     if (res.success) {
-      toastSuccess(nextStatus ? `Marked ${formatDate(date)} as ${nextStatus}` : `Cleared ${formatDate(date)}`)
+      const label = status === 'half'
+        ? `Half Day (${extra?.session === 'afternoon' ? 'Afternoon' : 'Morning'})`
+        : status
+      toastSuccess(`Marked ${formatDate(date)} as ${label}`)
+      setConfirmClearCalDate(null)
+      setSelectedCalDate(null)
+    } else {
+      toastError(res.error)
+    }
+  }
+
+  const handleConfirmClearCalendarDate = async () => {
+    if (!confirmClearCalDate) return
+    const res = await logDailyAttendance(confirmClearCalDate, null)
+    if (res.success) {
+      toastSuccess(`Cleared ${formatDate(confirmClearCalDate)}`)
+      setConfirmClearCalDate(null)
       setSelectedCalDate(null)
     } else {
       toastError(res.error)
@@ -165,12 +187,14 @@ export function HistoryPage() {
 
     let status = null
     if (record?.status === 'present') status = 'present'
+    else if (record?.status === 'half' || record?.status === 'half_day') status = 'half'
     else if (record?.status === 'absent') status = 'absent'
     else if (record?.status === 'holiday' || meta.effectiveHolidayName) status = 'holiday'
 
     return {
       status,
       rawStatus: record?.status || null,
+      session: record?.session || null,
       holiday: meta.effectiveHolidayName,
       extraWorking: meta.extraWorking,
       exams: meta.exams,
@@ -322,6 +346,7 @@ export function HistoryPage() {
                     className={cn(
                       'min-h-[54px] sm:min-h-[64px] p-1.5 sm:p-2 relative rounded-xl transition-all border text-left flex flex-col items-center justify-between',
                       status === 'present' && 'bg-emerald-50 dark:bg-emerald-900/25 border-emerald-300 dark:border-emerald-700 text-emerald-900 dark:text-emerald-100',
+                      status === 'half' && 'bg-amber-50 dark:bg-amber-900/25 border-amber-300 dark:border-amber-700 text-amber-900 dark:text-amber-100',
                       status === 'absent' && 'bg-red-50 dark:bg-red-900/25 border-red-300 dark:border-red-700 text-red-900 dark:text-red-100',
                       status === 'holiday' && 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 text-blue-900 dark:text-blue-200',
                       status === null && hasPurpleExam && 'bg-purple-50 dark:bg-purple-900/25 border-purple-300 dark:border-purple-700 text-purple-900 dark:text-purple-100',
@@ -341,6 +366,7 @@ export function HistoryPage() {
                     {/* Color-coded indicator dots (no truncated text on mobile) */}
                     <div className="flex items-center justify-center gap-1 flex-wrap mt-1.5 min-h-[10px]">
                       {status === 'present' && <span className="w-2 h-2 rounded-full bg-emerald-500" title="Present" />}
+                      {status === 'half' && <span className="w-2 h-2 rounded-full bg-amber-400" title="Half Day (+0.5)" />}
                       {status === 'absent' && <span className="w-2 h-2 rounded-full bg-red-500" title="Absent" />}
                       {status === 'holiday' && <span className="w-2 h-2 rounded-full bg-blue-500" title="Holiday" />}
                       {hasPurpleExam && <span className="w-2 h-2 rounded-full bg-purple-500" title="Exam" />}
@@ -371,7 +397,7 @@ export function HistoryPage() {
               </div>
               <div className="flex items-center gap-2 text-xs sm:text-sm text-dark-700 dark:text-dark-300">
                 <span className="w-3 h-3 rounded-full bg-amber-500" />
-                Extra Class / Deadline
+                Half Day / Extra Class / Deadline
               </div>
             </div>
           </Card>
@@ -379,7 +405,10 @@ export function HistoryPage() {
           {/* Tap Any Date -> Full Details Modal */}
           <Modal
             isOpen={!!selectedCalDate}
-            onClose={() => setSelectedCalDate(null)}
+            onClose={() => {
+              setConfirmClearCalDate(null)
+              setSelectedCalDate(null)
+            }}
             title={selectedCalDate ? parseLocalDate(selectedCalDate).toLocaleDateString('en-US', {
               weekday: 'long',
               month: 'long',
@@ -392,7 +421,9 @@ export function HistoryPage() {
               const info = getDayInfo(selectedCalDate)
               const isNonWorking = Boolean(info.holiday && !info.extraWorking)
               const attendanceLabel = info.rawStatus === 'present'
-                ? 'Present'
+                ? 'Present (+1)'
+                : (info.rawStatus === 'half' || info.rawStatus === 'half_day')
+                ? `Half Day (${info.session === 'afternoon' ? 'Afternoon' : 'Morning'} • +0.5)`
                 : info.rawStatus === 'absent'
                 ? 'Absent'
                 : info.rawStatus === 'holiday' || isNonWorking
@@ -417,8 +448,10 @@ export function HistoryPage() {
                       <span className="text-xs font-medium text-dark-500 dark:text-dark-400">Your Attendance</span>
                       <Badge
                         variant={
-                          attendanceLabel === 'Present'
+                          attendanceLabel.startsWith('Present')
                             ? 'success'
+                            : attendanceLabel.startsWith('Half Day')
+                            ? 'warning'
                             : attendanceLabel === 'Absent'
                             ? 'danger'
                             : attendanceLabel === 'Non-Working Day'
@@ -513,7 +546,7 @@ export function HistoryPage() {
                         ? 'This is a non-working day. You can still override if college held an extra class:'
                         : 'Update attendance for this working day:'}
                     </p>
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                       <Button
                         size="sm"
                         variant={info.rawStatus === 'present' ? 'primary' : 'outline'}
@@ -521,6 +554,19 @@ export function HistoryPage() {
                         leftIcon={<CheckCircle className="w-4 h-4" />}
                       >
                         Present
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleCalendarAction(selectedCalDate, 'half', { session: info.session || 'morning' })}
+                        className={cn(
+                          (info.rawStatus === 'half' || info.rawStatus === 'half_day')
+                            ? 'bg-amber-500 text-white border-amber-500 hover:bg-amber-600 dark:text-dark-950'
+                            : 'border-amber-400/70 text-amber-700 dark:text-amber-300'
+                        )}
+                        leftIcon={<Clock className="w-4 h-4" />}
+                      >
+                        Half Day
                       </Button>
                       <Button
                         size="sm"
@@ -539,6 +585,53 @@ export function HistoryPage() {
                         Holiday
                       </Button>
                     </div>
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleCalendarAction(selectedCalDate, 'half', { session: 'morning' })}
+                        className="text-xs border-amber-300/70 text-amber-700 dark:text-amber-300"
+                      >
+                        Morning Only (+0.5)
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => handleCalendarAction(selectedCalDate, 'half', { session: 'afternoon' })}
+                        className="text-xs border-amber-300/70 text-amber-700 dark:text-amber-300"
+                      >
+                        Afternoon Only (+0.5)
+                      </Button>
+                    </div>
+                    {info.rawStatus && (
+                      <div className="pt-2 border-t border-dark-100 dark:border-dark-800">
+                        {confirmClearCalDate === selectedCalDate ? (
+                          <div className="p-2.5 rounded-xl bg-danger-50 dark:bg-danger-900/20 border border-danger-200 dark:border-danger-800 flex items-center justify-between gap-2">
+                            <span className="text-xs font-medium text-danger-700 dark:text-danger-300">
+                              Confirm clearing this date?
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <Button size="sm" variant="ghost" onClick={() => setConfirmClearCalDate(null)}>
+                                Cancel
+                              </Button>
+                              <Button size="sm" variant="danger" onClick={handleConfirmClearCalendarDate}>
+                                Yes, Clear
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            fullWidth
+                            onClick={() => setConfirmClearCalDate(selectedCalDate)}
+                            className="text-danger-600 dark:text-danger-400 hover:bg-danger-50 dark:hover:bg-danger-900/20"
+                          >
+                            Clear Attendance for This Date
+                          </Button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               )

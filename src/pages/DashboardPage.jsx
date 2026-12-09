@@ -32,6 +32,7 @@ import {
   RotateCcw,
   RefreshCw,
   Coffee,
+  Clock,
   MessageCircle,
   Shield,
   Bell,
@@ -70,6 +71,7 @@ export function DashboardPage() {
   const [showSemesterModal, setShowSemesterModal] = useState(false)
   const [showShareModal, setShowShareModal] = useState(false)
   const [showResetModal, setShowResetModal] = useState(false)
+  const [confirmClearDate, setConfirmClearDate] = useState(null)
   const [simulatorData, setSimulatorData] = useState({ attend: 1, miss: 0 })
   const [selectedDate, setSelectedDate] = useState(toLocalDateString(new Date()))
   const [weekOffset, setWeekOffset] = useState(0)
@@ -114,19 +116,29 @@ export function DashboardPage() {
   const weekDates = getWeekDates(new Date(Date.now() + weekOffset * 7 * 24 * 60 * 60 * 1000))
   const selectedDayRecord = dailyRecords.find(r => r.date === selectedDate)
   const selectedStatus = selectedDayRecord?.status || null
+  const selectedSession = selectedDayRecord?.session || null
   const selectedMeta = getDateMetadata(selectedDate, sharedEvents)
   const preMarkedHoliday = selectedMeta.effectiveHolidayName
 
-  const handleDailyLog = async (status) => {
-    const nextStatus = selectedStatus === status ? null : status
+  const handleDailyLog = async (status, sessionOverride = null) => {
+    const isSessionSwitch = status === 'half' && sessionOverride && selectedStatus === 'half'
+    if (selectedStatus === status && !isSessionSwitch) {
+      toastSuccess(`Already marked ${status === 'half' ? 'Half Day' : status.toUpperCase()} — tap "Clear this date" if you want to remove it.`)
+      return
+    }
+
+    const nextStatus = status
+    const nextSession = nextStatus === 'half' ? (sessionOverride || selectedSession || 'morning') : null
+
     setSavingAction(true)
-    const result = await logDailyAttendance(selectedDate, nextStatus)
+    const result = await logDailyAttendance(selectedDate, nextStatus, nextSession ? { session: nextSession } : {})
     setSavingAction(false)
     if (result.success) {
-      if (!nextStatus) {
-        toastSuccess('Cleared check-in for ' + formatDate(selectedDate))
-      } else if (nextStatus === 'present') {
+      if (nextStatus === 'present') {
         toastSuccess('Marked Present (+1 Working Day, +1 Present)')
+      } else if (nextStatus === 'half') {
+        const sessionText = nextSession === 'afternoon' ? 'Afternoon Only' : 'Morning Only'
+        toastSuccess(`Marked Half Day (${sessionText}: +1 W, +0.5 P)`)
       } else if (nextStatus === 'absent') {
         toastSuccess('Marked Absent (+1 Working Day, 0 Present)')
       } else {
@@ -137,10 +149,23 @@ export function DashboardPage() {
     }
   }
 
+  const handleConfirmClearDate = async () => {
+    if (!confirmClearDate) return
+    setSavingAction(true)
+    const result = await logDailyAttendance(confirmClearDate, null)
+    setSavingAction(false)
+    if (result.success) {
+      toastSuccess('Cleared check-in for ' + formatDate(confirmClearDate))
+      setConfirmClearDate(null)
+    } else {
+      toastError(result.error)
+    }
+  }
+
   const handleQuickSync = async (e) => {
     e.preventDefault()
-    const w = parseInt(syncForm.workingDays, 10)
-    const p = parseInt(syncForm.presentDays, 10)
+    const w = Math.round(parseFloat(syncForm.workingDays) * 10) / 10
+    const p = Math.round(parseFloat(syncForm.presentDays) * 10) / 10
     if (Number.isNaN(w) || Number.isNaN(p) || w < 0 || p < 0) {
       toastError('Enter valid non-negative numbers')
       return
@@ -526,7 +551,7 @@ ${safeMsg}
             <div>
               <h3 className="font-semibold text-dark-900 dark:text-dark-100">1-Tap Daily Check-In</h3>
               <p className="text-xs text-dark-500 dark:text-dark-400">
-                Strict day-based check-in: Present (+1), Absent (+1 Working Day), or College Holiday (No Change)
+                Present (+1 P / +1 W), Half Day (+0.5 P / +1 W), Absent (+1 W), or Holiday (No Change)
               </p>
             </div>
             <Badge variant="outline">{formatDate(selectedDate, { weekday: 'long', day: 'numeric', month: 'short' })}</Badge>
@@ -546,13 +571,15 @@ ${safeMsg}
                   const holidayName = meta.effectiveHolidayName
                   const dotColor = rec?.status === 'present'
                     ? 'bg-primary-400'
-                    : rec?.status === 'absent'
-                      ? 'bg-danger-400'
-                      : (rec?.status === 'holiday' || holidayName)
-                        ? 'bg-info-400'
-                        : meta.exams.length > 0
-                          ? 'bg-warning-400'
-                          : null
+                    : (rec?.status === 'half' || rec?.status === 'half_day')
+                      ? 'bg-warning-400'
+                      : rec?.status === 'absent'
+                        ? 'bg-danger-400'
+                        : (rec?.status === 'holiday' || holidayName)
+                          ? 'bg-info-400'
+                          : meta.exams.length > 0
+                            ? 'bg-warning-400'
+                            : null
 
                   return (
                     <button
@@ -612,16 +639,32 @@ ${safeMsg}
             )}
 
             {/* 1-Tap Buttons */}
-            <div className="grid sm:grid-cols-3 gap-2.5 sm:gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
               <Button
                 size="lg"
                 variant={selectedStatus === 'present' ? 'primary' : 'outline'}
                 disabled={savingAction}
                 onClick={() => handleDailyLog('present')}
                 leftIcon={<CheckCircle className="w-5 h-5" />}
-                className="justify-center"
+                className="justify-center text-sm sm:text-base"
               >
-                Present (+1 Day)
+                Present (+1)
+              </Button>
+
+              <Button
+                size="lg"
+                variant="outline"
+                disabled={savingAction}
+                onClick={() => handleDailyLog('half')}
+                leftIcon={<Clock className="w-5 h-5" />}
+                className={cn(
+                  'justify-center text-sm sm:text-base',
+                  (selectedStatus === 'half' || selectedStatus === 'half_day')
+                    ? 'bg-amber-500 text-white border-amber-500 hover:bg-amber-600 dark:bg-amber-500 dark:text-dark-950 dark:border-amber-500 dark:hover:bg-amber-400'
+                    : 'border-amber-400/60 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/20'
+                )}
+              >
+                Half Day (+0.5)
               </Button>
 
               <Button
@@ -630,7 +673,7 @@ ${safeMsg}
                 disabled={savingAction}
                 onClick={() => handleDailyLog('absent')}
                 leftIcon={<XCircle className="w-5 h-5" />}
-                className="justify-center"
+                className="justify-center text-sm sm:text-base"
               >
                 Absent (+1 W)
               </Button>
@@ -641,22 +684,63 @@ ${safeMsg}
                 disabled={savingAction}
                 onClick={() => handleDailyLog('holiday')}
                 leftIcon={<Coffee className="w-5 h-5" />}
-                className="justify-center"
+                className="justify-center text-sm sm:text-base"
               >
-                College Holiday
+                Holiday
               </Button>
             </div>
+
+            {(selectedStatus === 'half' || selectedStatus === 'half_day') && (
+              <div className="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-amber-900 dark:text-amber-200">
+                  Which half did you attend?
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={savingAction}
+                    onClick={() => handleDailyLog('half', 'morning')}
+                    className={cn(
+                      'px-2.5 py-1 rounded-lg font-medium transition-all',
+                      (!selectedSession || selectedSession === 'morning')
+                        ? 'bg-amber-500 text-white dark:text-dark-950 shadow-sm'
+                        : 'bg-white/70 dark:bg-dark-800 text-dark-700 dark:text-dark-300 hover:bg-amber-100 dark:hover:bg-amber-900/30'
+                    )}
+                  >
+                    Morning Only
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingAction}
+                    onClick={() => handleDailyLog('half', 'afternoon')}
+                    className={cn(
+                      'px-2.5 py-1 rounded-lg font-medium transition-all',
+                      selectedSession === 'afternoon'
+                        ? 'bg-amber-500 text-white dark:text-dark-950 shadow-sm'
+                        : 'bg-white/70 dark:bg-dark-800 text-dark-700 dark:text-dark-300 hover:bg-amber-100 dark:hover:bg-amber-900/30'
+                    )}
+                  >
+                    Afternoon Only
+                  </button>
+                </div>
+              </div>
+            )}
 
             {selectedStatus && (
               <div className="flex items-center justify-between text-xs text-dark-500 dark:text-dark-400 pt-1">
                 <span>
                   Current status for {formatDate(selectedDate)}:{' '}
-                  <strong className="uppercase">{selectedStatus}</strong>
+                  <strong className="uppercase">
+                    {selectedStatus === 'half'
+                      ? `HALF DAY (${selectedSession === 'afternoon' ? 'Afternoon' : 'Morning'})`
+                      : selectedStatus}
+                  </strong>
                 </span>
                 <button
                   type="button"
-                  onClick={() => handleDailyLog(selectedStatus)}
-                  className="text-primary-600 dark:text-primary-400 hover:underline font-medium"
+                  disabled={savingAction}
+                  onClick={() => setConfirmClearDate(selectedDate)}
+                  className="text-danger-600 dark:text-danger-400 hover:underline font-medium"
                 >
                   Clear this date
                 </button>
@@ -820,6 +904,7 @@ ${safeMsg}
               type="number"
               min="0"
               max="365"
+              step="0.5"
               value={syncForm.workingDays}
               onChange={(e) => setSyncForm(prev => ({ ...prev, workingDays: e.target.value }))}
             />
@@ -828,6 +913,7 @@ ${safeMsg}
               type="number"
               min="0"
               max="365"
+              step="0.5"
               value={syncForm.presentDays}
               onChange={(e) => setSyncForm(prev => ({ ...prev, presentDays: e.target.value }))}
             />
@@ -1012,6 +1098,31 @@ ${safeMsg}
             </Button>
             <Button variant="outline" onClick={copyShareText} leftIcon={<Share2 className="w-4 h-4" />}>
               Copy Text
+            </Button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Confirm Clear Date Modal (Prevents accidental 1-tap deletion) */}
+      <Modal
+        isOpen={!!confirmClearDate}
+        onClose={() => !savingAction && setConfirmClearDate(null)}
+        title="Clear Attendance Record?"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-dark-600 dark:text-dark-300">
+            Are you sure you want to remove the attendance entry for{' '}
+            <strong className="text-dark-900 dark:text-dark-100">
+              {confirmClearDate ? formatDate(confirmClearDate, { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' }) : ''}
+            </strong>
+            ? This cannot be undone automatically.
+          </p>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="ghost" disabled={savingAction} onClick={() => setConfirmClearDate(null)}>
+              Keep Attendance
+            </Button>
+            <Button type="button" variant="danger" loading={savingAction} onClick={handleConfirmClearDate}>
+              Yes, Clear Date
             </Button>
           </div>
         </div>

@@ -16,7 +16,7 @@ import { generateInviteCode, validateInviteCode } from '../lib/attendance'
 
 export function GroupPage() {
   const { user, userProfile, isAdmin, createGroup, joinGroup, leaveGroup, updateUserProfile, refreshProfile } = useAuth()
-  const { groupMembers, loading, refreshData } = useAttendance()
+  const { groupMembers, loading, refreshData, removeGroupMember } = useAttendance()
   const { success: toastSuccess, error: toastError } = useToast()
 
   const [showCreateModal, setShowCreateModal] = useState(false)
@@ -26,10 +26,25 @@ export function GroupPage() {
   const [creating, setCreating] = useState(false)
   const [joining, setJoining] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [memberToRemove, setMemberToRemove] = useState(null)
+  const [removingUid, setRemovingUid] = useState(null)
 
-  const isOwner = userProfile?.groupId && groupMembers.find(m => m.uid === user?.uid)?.userProfile?.uid === user?.uid
-  // Actually, we need to check if current user is the group owner
-  // This info would come from the group document
+  const groupOwnerId = groupMembers[0]?.ownerId || ''
+  const isOwner = Boolean(userProfile?.groupId && ((groupOwnerId && groupOwnerId === user?.uid) || isAdmin))
+
+  const handleConfirmRemoveMember = async () => {
+    if (!memberToRemove) return
+    setRemovingUid(memberToRemove.uid)
+    const result = await removeGroupMember(memberToRemove.uid)
+    setRemovingUid(null)
+
+    if (result.success) {
+      toastSuccess(`Removed ${memberToRemove.displayName || 'member'} from squad`)
+      setMemberToRemove(null)
+    } else {
+      toastError(result.error || 'Failed to remove member')
+    }
+  }
 
   const handleCreateGroup = async () => {
     if (!groupName.trim()) return
@@ -205,7 +220,8 @@ export function GroupPage() {
                 index={index}
                 isCurrentUser={member.uid === user?.uid}
                 isOwner={isOwner && member.uid !== user?.uid}
-                onRemove={isOwner && member.uid !== user?.uid ? () => handleRemoveMember(member.uid) : undefined}
+                removing={removingUid === member.uid}
+                onRemove={isOwner && member.uid !== user?.uid ? () => setMemberToRemove(member) : undefined}
               />
             ))}
           </div>
@@ -267,11 +283,37 @@ export function GroupPage() {
           </div>
         </form>
       </Modal>
+      {/* Remove Member Confirmation Modal */}
+      <Modal
+        isOpen={!!memberToRemove}
+        onClose={() => !removingUid && setMemberToRemove(null)}
+        title="Remove Squad Member"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-dark-600 dark:text-dark-300">
+            Remove <strong className="text-dark-900 dark:text-dark-100">{memberToRemove?.displayName || 'this member'}</strong> from your squad?
+            Their attendance data will stay safe, and they can rejoin later using your invite code.
+          </p>
+          <div className="flex justify-end gap-3 pt-2">
+            <Button variant="ghost" disabled={!!removingUid} onClick={() => setMemberToRemove(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="danger"
+              loading={!!removingUid}
+              onClick={handleConfirmRemoveMember}
+              leftIcon={<UserMinus className="w-4 h-4" />}
+            >
+              Remove Member
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   )
 }
 
-function MemberRow({ member, index, isCurrentUser, isOwner, onRemove }) {
+function MemberRow({ member, index, isCurrentUser, isOwner, removing, onRemove }) {
   const stats = member.stats || { percentage: 0, streak: 0, attended: 0, conducted: 0 }
   const status = stats.percentage >= 90 ? 'legend' : stats.percentage >= 80 ? 'chill' : stats.percentage >= 75 ? 'borderline' : 'danger'
 
@@ -325,9 +367,12 @@ function MemberRow({ member, index, isCurrentUser, isOwner, onRemove }) {
 
         {isOwner && (
           <button
+            type="button"
+            disabled={removing}
             onClick={onRemove}
-            className="p-2 rounded-xl text-danger-400 hover:text-danger-600 hover:bg-danger-50 dark:hover:bg-danger-900/20"
-            aria-label="Remove member"
+            className="p-2 rounded-xl text-danger-400 hover:text-danger-600 hover:bg-danger-50 dark:hover:bg-danger-900/20 disabled:opacity-50"
+            aria-label={`Remove ${member.displayName || 'member'}`}
+            title="Remove from squad"
           >
             <UserMinus className="w-4 h-4" />
           </button>

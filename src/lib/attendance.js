@@ -163,31 +163,38 @@ export function calculateDayBasedStats(dailyRecords = [], semesterConfig = {}) {
   const baseW = Math.max(0, Number(config.baseWorkingDays) || 0)
   const baseP = Math.max(0, Math.min(baseW, Number(config.basePresentDays) || 0))
 
-  // Only count 'present' and 'absent' records; 'holiday' makes no change
-  let loggedW = 0
-  let loggedP = 0
+  // Count 'present' (+1 P, +1 W), 'half' (+0.5 P, +1 W), and 'absent' (0 P, +1 W); 'holiday' makes no change
+  let rawLoggedW = 0
+  let rawLoggedP = 0
   for (const rec of dailyRecords) {
     if (!rec?.date) continue
     if (rec.status === 'present') {
-      loggedW += 1
-      loggedP += 1
+      rawLoggedW += 1
+      rawLoggedP += 1
+    } else if (rec.status === 'half' || rec.status === 'half_day') {
+      rawLoggedW += 1
+      rawLoggedP += 0.5
     } else if (rec.status === 'absent') {
-      loggedW += 1
+      rawLoggedW += 1
     }
   }
 
-  const workingDays = baseW + loggedW // W
-  const presentDays = Math.min(workingDays, baseP + loggedP) // P
-  const absentDays = Math.max(0, workingDays - presentDays)
+  const cleanCount = (val) => Math.round(val * 10) / 10
+  const loggedW = cleanCount(rawLoggedW)
+  const loggedP = cleanCount(rawLoggedP)
+
+  const workingDays = cleanCount(baseW + loggedW) // W
+  const presentDays = cleanCount(Math.min(workingDays, baseP + loggedP)) // P
+  const absentDays = cleanCount(Math.max(0, workingDays - presentDays))
 
   const percentage = calculatePercentage(presentDays, workingDays)
 
   // Semester Cap Mode (default 93 -> ceil(93 * 0.75) = 70, max absences = 23)
   const minDaysNeeded = Math.ceil(totalSemesterDays * ATTENDANCE_THRESHOLD)
   const maxAllowedLeaves = Math.max(0, totalSemesterDays - minDaysNeeded)
-  const remainingWorkingDays = Math.max(0, totalSemesterDays - workingDays)
-  const remainingLeavesAllowed = maxAllowedLeaves - absentDays
-  const daysRemainingToMin = Math.max(0, minDaysNeeded - presentDays)
+  const remainingWorkingDays = cleanCount(Math.max(0, totalSemesterDays - workingDays))
+  const remainingLeavesAllowed = cleanCount(maxAllowedLeaves - absentDays)
+  const daysRemainingToMin = cleanCount(Math.max(0, minDaysNeeded - presentDays))
 
   // Live "Tomorrow's Impact"
   const ifPresentPct = round2(((presentDays + 1) / (workingDays + 1)) * 100)
@@ -329,7 +336,7 @@ export function calculateStreak(dailyRecords = []) {
   const dayMap = new Map()
   for (const r of dailyRecords) {
     if (!r?.date) continue
-    if (r.status === 'present' || r.status === 'absent') {
+    if (r.status === 'present' || r.status === 'half' || r.status === 'half_day' || r.status === 'absent') {
       dayMap.set(r.date, r.status)
     }
   }
@@ -338,8 +345,12 @@ export function calculateStreak(dailyRecords = []) {
   let streak = 0
 
   for (const dateStr of sortedDates) {
-    if (dayMap.get(dateStr) === 'present') {
+    const st = dayMap.get(dateStr)
+    if (st === 'present') {
       streak++
+    } else if (st === 'half' || st === 'half_day') {
+      // Half day keeps streak intact without breaking it
+      continue
     } else {
       break
     }
@@ -357,7 +368,7 @@ export function calculateLongestStreak(dailyRecords = []) {
   const dayMap = new Map()
   for (const r of dailyRecords) {
     if (!r?.date) continue
-    if (r.status === 'present' || r.status === 'absent') {
+    if (r.status === 'present' || r.status === 'half' || r.status === 'half_day' || r.status === 'absent') {
       dayMap.set(r.date, r.status)
     }
   }
@@ -367,9 +378,12 @@ export function calculateLongestStreak(dailyRecords = []) {
   let currentStreak = 0
 
   for (const dateStr of sortedDates) {
-    if (dayMap.get(dateStr) === 'present') {
+    const st = dayMap.get(dateStr)
+    if (st === 'present') {
       currentStreak++
       maxStreak = Math.max(maxStreak, currentStreak)
+    } else if (st === 'half' || st === 'half_day') {
+      continue
     } else {
       currentStreak = 0
     }
