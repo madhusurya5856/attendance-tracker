@@ -91,13 +91,14 @@ export function throttle(func, limit) {
 }
 
 export function getInitials(name) {
-  if (!name) return '?'
-  return name
-    .split(' ')
-    .map(part => part[0])
+  const safeName = typeof name === 'string' ? name.trim() : String(name || '').trim()
+  if (!safeName) return '?'
+  return safeName
+    .split(/\s+/)
+    .map(part => part[0] || '')
     .join('')
     .toUpperCase()
-    .slice(0, 2)
+    .slice(0, 2) || '?'
 }
 
 export function getColorFromString(str) {

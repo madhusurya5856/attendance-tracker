@@ -48,9 +48,12 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url)
   if (url.origin !== self.location.origin) return
 
-  event.respondWith(
-    fetch(event.request).catch(() => caches.match('/index.html'))
-  )
+  // Only fall back to index.html for page navigations — never for .js/.css module chunks
+  if (event.request.mode === 'navigate') {
+    event.respondWith(
+      fetch(event.request).catch(() => caches.match('/index.html'))
+    )
+  }
 })
 
 // Open or focus app when user taps a lock-screen notification

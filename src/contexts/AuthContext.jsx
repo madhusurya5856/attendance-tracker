@@ -103,9 +103,11 @@ export function AuthProvider({ children }) {
           const cachedRaw = localStorage.getItem(`user_profile_cache_${currentUser.uid}`)
           if (cachedRaw) {
             const cachedProfile = JSON.parse(cachedRaw)
-            setUserProfile({ ...cachedProfile, role: currentUser.role })
-            setLoading(false)
-            hadCache = true
+            if (cachedProfile && typeof cachedProfile === 'object') {
+              setUserProfile({ ...cachedProfile, role: currentUser.role })
+              setLoading(false)
+              hadCache = true
+            }
           }
         } catch {
           // Ignore malformed cache

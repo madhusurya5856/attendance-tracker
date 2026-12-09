@@ -1,7 +1,82 @@
-import React, { Suspense, lazy } from 'react'
+import React, { Component, Suspense, lazy } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { useAuth } from './contexts/AuthContext'
 import { LoadingScreen } from './components/ui/LoadingScreen'
+
+class AppErrorBoundary extends Component {
+  constructor(props) {
+    super(props)
+    this.state = { hasError: false, error: null }
+  }
+
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error }
+  }
+
+  componentDidCatch(error, info) {
+    console.error('App render error:', error, info)
+    const msg = String(error?.message || error || '')
+    const isChunkError =
+      msg.includes('Failed to fetch dynamically imported module') ||
+      msg.includes('Importing a module script failed') ||
+      msg.includes('ChunkLoadError')
+
+    if (isChunkError && typeof window !== 'undefined') {
+      const guardKey = 'chunk_reload_attempted'
+      if (!sessionStorage.getItem(guardKey)) {
+        sessionStorage.setItem(guardKey, '1')
+        window.location.reload()
+      }
+    }
+  }
+
+  handleClearCacheAndReload = () => {
+    try {
+      Object.keys(localStorage).forEach((k) => {
+        if (k.startsWith('att_snapshot_') || k.startsWith('user_profile_cache_')) {
+          localStorage.removeItem(k)
+        }
+      })
+      sessionStorage.removeItem('chunk_reload_attempted')
+    } catch {
+      // Ignore storage errors
+    }
+    window.location.reload()
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen flex items-center justify-center p-4 bg-dark-50 dark:bg-dark-950 text-dark-900 dark:text-dark-100">
+          <div className="max-w-md w-full p-6 rounded-2xl bg-white dark:bg-dark-900 border border-dark-200 dark:border-dark-800 shadow-xl space-y-4 text-center">
+            <h2 className="text-lg font-bold">Something went wrong loading the page</h2>
+            <p className="text-xs text-dark-600 dark:text-dark-400 break-words">
+              {this.state.error?.message || 'Unexpected application error'}
+            </p>
+            <div className="flex flex-col sm:flex-row gap-2 justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="px-4 py-2 rounded-xl bg-primary-700 text-white text-sm font-medium hover:bg-primary-800"
+              >
+                Reload Page
+              </button>
+              <button
+                type="button"
+                onClick={this.handleClearCacheAndReload}
+                className="px-4 py-2 rounded-xl border border-dark-300 dark:border-dark-700 text-sm font-medium hover:bg-dark-100 dark:hover:bg-dark-800"
+              >
+                Clear Cache &amp; Reload
+              </button>
+            </div>
+          </div>
+        </div>
+      )
+    }
+
+    return this.props.children
+  }
+}
 
 const AttendanceProvider = lazy(() =>
   import('./contexts/AttendanceContext').then(m => ({ default: m.AttendanceProvider }))
@@ -94,19 +169,23 @@ function AppRoutes() {
         <Route path="/*" element={
           <ProtectedRoute>
             <div className="page-container">
-              <Header />
+              <Suspense fallback={<div className="h-16 border-b border-dark-100 dark:border-dark-800" />}>
+                <Header />
+              </Suspense>
               <main className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 pt-6 pb-10 scroll-mt-16">
-                <Routes>
-                  <Route path="/" element={<DashboardPage />} />
-                  <Route path="/subjects" element={<SubjectsPage />} />
-                  <Route path="/timetable" element={<TimetablePage />} />
-                  <Route path="/leaderboard" element={<LeaderboardPage />} />
-                  <Route path="/group" element={<GroupPage />} />
-                  <Route path="/history" element={<HistoryPage />} />
-                  <Route path="/profile" element={<ProfilePage />} />
-                  <Route path="/settings" element={<SettingsPage />} />
-                  <Route path="*" element={<Navigate to="/" replace />} />
-                </Routes>
+                <Suspense fallback={<LoadingScreen message="Loading view..." />}>
+                  <Routes>
+                    <Route path="/" element={<DashboardPage />} />
+                    <Route path="/subjects" element={<SubjectsPage />} />
+                    <Route path="/timetable" element={<TimetablePage />} />
+                    <Route path="/leaderboard" element={<LeaderboardPage />} />
+                    <Route path="/group" element={<GroupPage />} />
+                    <Route path="/history" element={<HistoryPage />} />
+                    <Route path="/profile" element={<ProfilePage />} />
+                    <Route path="/settings" element={<SettingsPage />} />
+                    <Route path="*" element={<Navigate to="/" replace />} />
+                  </Routes>
+                </Suspense>
               </main>
             </div>
           </ProtectedRoute>
@@ -120,5 +199,9 @@ function AppRoutes() {
 }
 
 export default function App() {
-  return <AppRoutes />
+  return (
+    <AppErrorBoundary>
+      <AppRoutes />
+    </AppErrorBoundary>
+  )
 }

@@ -308,7 +308,7 @@ ${safeMsg}
         date: r.dueDate,
         label: r.title
       }))
-  ].sort((a, b) => a.date.localeCompare(b.date))
+  ].sort((a, b) => (a.date || '').localeCompare(b.date || ''))
 
   const nextExam = upcomingExams[0] || null
   const nextExamDays = nextExam

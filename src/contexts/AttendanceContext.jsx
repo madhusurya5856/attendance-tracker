@@ -83,6 +83,8 @@ export function AttendanceProvider({ children }) {
   const [error, setError] = useState(null)
   const knownReminderIdsRef = useRef(null)
   const knownEventIdsRef = useRef(null)
+  const userProfileRef = useRef(userProfile)
+  userProfileRef.current = userProfile
 
   // Merged semester config (global cap/title/events + personal Quick Sync base offsets)
   const semesterConfig = useMemo(() => ({
@@ -236,13 +238,16 @@ export function AttendanceProvider({ children }) {
   }, [user, userProfile])
 
   // Load all user attendance data (instant cache hydration + parallel Firestore queries)
+  const userUid = user?.uid || null
+  const userGroupId = userProfile?.groupId || null
+
   const loadData = useCallback(async (silent = false) => {
-    if (!user) {
+    if (!userUid) {
       setLoading(false)
       return
     }
 
-    const cacheKey = `att_snapshot_${user.uid}`
+    const cacheKey = `att_snapshot_${userUid}`
     let hydratedFromCache = false
 
     if (!silent) {
@@ -250,17 +255,27 @@ export function AttendanceProvider({ children }) {
         const cachedRaw = localStorage.getItem(cacheKey)
         if (cachedRaw) {
           const cached = JSON.parse(cachedRaw)
-          if (Array.isArray(cached.subjects)) setSubjects(cached.subjects)
-          if (cached.timetable) setTimetable({ ...DEFAULT_TIMETABLE, ...cached.timetable })
-          if (cached.personalSemester) setPersonalSemester(cached.personalSemester)
-          if (cached.globalSemester) setGlobalSemester(cached.globalSemester)
-          if (Array.isArray(cached.completedReminderIds)) setCompletedReminderIds(cached.completedReminderIds)
-          if (cached.notificationPrefs) setNotificationPrefs(cached.notificationPrefs)
-          if (Array.isArray(cached.attendanceRecords)) setAttendanceRecords(cached.attendanceRecords)
-          if (Array.isArray(cached.semesterHistory)) setSemesterHistory(cached.semesterHistory)
-          if (Array.isArray(cached.groupMembers)) setGroupMembers(cached.groupMembers)
-          setLoading(false)
-          hydratedFromCache = true
+          if (cached && typeof cached === 'object') {
+            if (Array.isArray(cached.subjects)) setSubjects(cached.subjects)
+            if (cached.timetable && typeof cached.timetable === 'object') {
+              setTimetable({ ...DEFAULT_TIMETABLE, ...cached.timetable })
+            }
+            if (cached.personalSemester && typeof cached.personalSemester === 'object') {
+              setPersonalSemester(cached.personalSemester)
+            }
+            if (cached.globalSemester && typeof cached.globalSemester === 'object') {
+              setGlobalSemester(cached.globalSemester)
+            }
+            if (Array.isArray(cached.completedReminderIds)) setCompletedReminderIds(cached.completedReminderIds)
+            if (cached.notificationPrefs && typeof cached.notificationPrefs === 'object') {
+              setNotificationPrefs(cached.notificationPrefs)
+            }
+            if (Array.isArray(cached.attendanceRecords)) setAttendanceRecords(cached.attendanceRecords)
+            if (Array.isArray(cached.semesterHistory)) setSemesterHistory(cached.semesterHistory)
+            if (Array.isArray(cached.groupMembers)) setGroupMembers(cached.groupMembers)
+            setLoading(false)
+            hydratedFromCache = true
+          }
         }
       } catch {
         // Ignore malformed cache
@@ -270,16 +285,17 @@ export function AttendanceProvider({ children }) {
 
     try {
       setError(null)
-      const groupId = userProfile?.groupId || null
+      const currentProfile = userProfileRef.current || {}
+      const groupId = currentProfile.groupId || userGroupId || null
 
-      const subjectsPromise = getDocs(query(collection(db, 'users', user.uid, 'subjects'), orderBy('name')))
-      const timetablePromise = getDoc(doc(db, 'users', user.uid, 'settings', 'timetable'))
-      const semesterPromise = getDoc(doc(db, 'users', user.uid, 'settings', 'semester'))
+      const subjectsPromise = getDocs(query(collection(db, 'users', userUid, 'subjects'), orderBy('name')))
+      const timetablePromise = getDoc(doc(db, 'users', userUid, 'settings', 'timetable'))
+      const semesterPromise = getDoc(doc(db, 'users', userUid, 'settings', 'semester'))
       const globalPromise = getDoc(doc(db, 'config', 'semester'))
-      const completedPromise = getDoc(doc(db, 'users', user.uid, 'settings', 'completedReminders'))
-      const notifPromise = getDoc(doc(db, 'users', user.uid, 'settings', 'notifications'))
-      const recordsPromise = getDocs(query(collection(db, 'users', user.uid, 'attendance'), orderBy('date', 'desc')))
-      const historyPromise = getDocs(query(collection(db, 'users', user.uid, 'semesterHistory'), orderBy('startDate', 'desc')))
+      const completedPromise = getDoc(doc(db, 'users', userUid, 'settings', 'completedReminders'))
+      const notifPromise = getDoc(doc(db, 'users', userUid, 'settings', 'notifications'))
+      const recordsPromise = getDocs(query(collection(db, 'users', userUid, 'attendance'), orderBy('date', 'desc')))
+      const historyPromise = getDocs(query(collection(db, 'users', userUid, 'semesterHistory'), orderBy('startDate', 'desc')))
       const groupPromise = groupId ? getDoc(doc(db, 'groups', groupId)) : Promise.resolve(null)
       const membersPromise = groupId ? getDocs(collection(db, 'groups', groupId, 'members')) : Promise.resolve(null)
 
@@ -472,11 +488,11 @@ export function AttendanceProvider({ children }) {
               doc(db, 'groups', groupId, 'members', user.uid),
               {
                 uid: user.uid,
-                displayName: userProfile.displayName || user.displayName || user.email?.split('@')[0] || 'Student',
-                photoURL: userProfile.photoURL || user.photoURL || '',
-                branch: userProfile.branch || '',
-                semester: userProfile.semester || '',
-                rollNumber: userProfile.rollNumber || '',
+                displayName: currentProfile.displayName || user.displayName || user.email?.split('@')[0] || 'Student',
+                photoURL: currentProfile.photoURL || user.photoURL || '',
+                branch: currentProfile.branch || '',
+                semester: currentProfile.semester || '',
+                rollNumber: currentProfile.rollNumber || '',
                 stats: freshMyStats,
                 updatedAt: serverTimestamp()
               },
@@ -508,7 +524,7 @@ export function AttendanceProvider({ children }) {
     } finally {
       if (!silent) setLoading(false)
     }
-  }, [user, userProfile])
+  }, [userUid, userGroupId])
 
   useEffect(() => {
     loadData()
