@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useState, lazy, Suspense } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
 import { useTheme } from '../../contexts/ThemeContext'
@@ -6,10 +6,10 @@ import { useAttendance } from '../../contexts/AttendanceContext'
 import { Avatar } from '../ui/Avatar'
 import { Button } from '../ui/Button'
 import { Badge } from '../ui/Badge'
-import { EditProfileModal } from '../profile/EditProfileModal'
-import { RemindersDrawer } from '../reminders/RemindersDrawer'
+const EditProfileModal = lazy(() => import('../profile/EditProfileModal').then(m => ({ default: m.EditProfileModal })))
+const RemindersDrawer = lazy(() => import('../reminders/RemindersDrawer').then(m => ({ default: m.RemindersDrawer })))
 import { Menu, X, Sun, Moon, Bell, LogOut, Users, Trophy, BookOpen, Settings, ChevronDown, ShieldCheck, Camera } from 'lucide-react'
-import { cn } from '../../lib/utils'
+import { cn, getInitials } from '../../lib/utils'
 
 export function Header() {
   const { user, userProfile, isAdmin, logout } = useAuth()
@@ -22,6 +22,7 @@ export function Header() {
   const [editProfileOpen, setEditProfileOpen] = useState(false)
 
   const stats = getOverallStats()
+  const avatarInitials = getInitials(userProfile?.displayName || user?.email || '')
 
   const navItems = [
     { path: '/', label: 'Dashboard', icon: BookOpen },
@@ -123,7 +124,7 @@ export function Header() {
                   type="button"
                   onClick={() => setEditProfileOpen(true)}
                   className="rounded-full focus:outline-none ring-2 ring-transparent hover:ring-primary-400 transition-all"
-                  aria-label="Edit profile and picture"
+                  aria-label={avatarInitials ? `${avatarInitials} — Edit profile and picture` : 'Edit profile and picture'}
                   title="Click to edit profile & photo"
                 >
                   <Avatar
@@ -141,7 +142,7 @@ export function Header() {
                   onClick={() => setUserMenuOpen(!userMenuOpen)}
                   aria-expanded={userMenuOpen}
                   aria-haspopup="true"
-                  aria-label="Account menu"
+                  aria-label={`${userProfile?.displayName || 'User'} account menu`}
                 >
                   <span className="max-w-[96px] sm:max-w-[160px] truncate text-xs sm:text-sm font-semibold text-dark-800 dark:text-dark-100">
                     {userProfile?.displayName || 'User'}
@@ -296,8 +297,16 @@ export function Header() {
         </nav>
       </header>
 
-      <EditProfileModal isOpen={editProfileOpen} onClose={() => setEditProfileOpen(false)} />
-      <RemindersDrawer isOpen={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
+      {editProfileOpen && (
+        <Suspense fallback={null}>
+          <EditProfileModal isOpen={editProfileOpen} onClose={() => setEditProfileOpen(false)} />
+        </Suspense>
+      )}
+      {notificationsOpen && (
+        <Suspense fallback={null}>
+          <RemindersDrawer isOpen={notificationsOpen} onClose={() => setNotificationsOpen(false)} />
+        </Suspense>
+      )}
     </>
   )
 }

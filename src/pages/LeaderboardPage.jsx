@@ -192,7 +192,7 @@ export function LeaderboardPage() {
           title="Longest Streak"
           value={`${Math.max(...leaderboard.map(m => m.stats.streak))} days`}
           subtitle={leaderboard.find(m => m.stats.streak === Math.max(...leaderboard.map(m => m.stats.streak)))?.userProfile?.displayName || '—'}
-          icon={<Flame className="w-6 h-6 text-danger-600" />}
+          icon={<Flame className="w-6 h-6 text-danger-600 dark:text-danger-400" />}
           color="danger"
         />
         <StatSummary
@@ -266,7 +266,7 @@ function Podium({ topThree, currentUserId }) {
               {/* Current User Indicator */}
               {member.uid === currentUserId && (
                 <div className="mt-1.5">
-                  <span className="bg-primary-600 text-white text-[10px] sm:text-xs px-2 py-0.5 rounded-full font-medium">
+                  <span className="bg-primary-700 text-white text-[10px] sm:text-xs px-2 py-0.5 rounded-full font-medium">
                     You
                   </span>
                 </div>
@@ -290,7 +290,7 @@ function LeaderboardRow({ member, rank, isTop3, isCurrentUser }) {
       'p-3 sm:p-4 flex items-center gap-2.5 sm:gap-4 transition-colors',
       isCurrentUser && 'bg-primary-50 dark:bg-primary-900/10'
     )}>
-      <div className={cn('w-8 sm:w-12 text-center font-bold text-base sm:text-xl flex-shrink-0', isTop3 ? 'text-warning-500' : 'text-dark-400 dark:text-dark-500')}>
+      <div className={cn('w-8 sm:w-12 text-center font-bold text-base sm:text-xl flex-shrink-0', isTop3 ? 'text-warning-600 dark:text-warning-400' : 'text-dark-500 dark:text-dark-400')}>
         {isTop3 ? (
           rank === 1 ? '🥇' : rank === 2 ? '🥈' : '🥉'
         ) : (
@@ -325,7 +325,7 @@ function LeaderboardRow({ member, rank, isTop3, isCurrentUser }) {
       <div className="flex flex-col items-end gap-1 flex-shrink-0">
         <div className="flex items-center gap-1.5 sm:gap-2">
           <StatusBadge percentage={member.stats.percentage} showIcon={false} compact className="hidden xs:inline-flex sm:inline-flex" />
-          <p className={cn('text-base sm:text-xl font-bold', member.stats.percentage >= 75 ? 'text-primary-600' : 'text-danger-600')}>
+          <p className={cn('text-base sm:text-xl font-bold', member.stats.percentage >= 75 ? 'text-primary-700 dark:text-primary-400' : 'text-danger-600 dark:text-danger-400')}>
             {member.stats.percentage.toFixed(1)}%
           </p>
         </div>
@@ -343,7 +343,7 @@ function StreakRow({ member, rank, isCurrentUser }) {
       'p-4 flex items-center gap-4 transition-colors',
       isCurrentUser && 'bg-warning-50 dark:bg-warning-900/10'
     )}>
-      <div className={cn('w-12 text-center font-bold text-xl', rank <= 3 ? 'text-warning-500' : 'text-dark-400 dark:text-dark-500')}>
+      <div className={cn('w-12 text-center font-bold text-xl', rank <= 3 ? 'text-warning-600 dark:text-warning-400' : 'text-dark-500 dark:text-dark-400')}>
         {rank === 1 ? '🔥' : rank === 2 ? '⚡' : rank === 3 ? '⚡' : `#${rank}`}
       </div>
 

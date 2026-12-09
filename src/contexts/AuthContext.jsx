@@ -9,22 +9,16 @@ import {
   updateProfile,
   sendPasswordResetEmail
 } from 'firebase/auth'
-import {
-  doc,
-  getDoc,
-  setDoc,
-  updateDoc,
-  serverTimestamp,
-  collection,
-  query,
-  where,
-  getDocs,
-  addDoc,
-  arrayUnion,
-  arrayRemove
-} from 'firebase/firestore'
-import { auth, db } from '../lib/firebase'
+import { auth } from '../lib/firebaseAuth'
 import { generateInviteCode } from '../lib/attendance'
+
+const loadFirestore = async () => {
+  const [{ db }, firestore] = await Promise.all([
+    import('../lib/firebase'),
+    import('firebase/firestore')
+  ])
+  return { db, ...firestore }
+}
 
 export const ADMIN_EMAIL = 'madhusurya5856@gmail.com'
 
@@ -48,6 +42,7 @@ export function AuthProvider({ children }) {
     try {
       const role = getUserRole(currentUser.email)
       currentUser.role = role
+      const { db, doc, getDoc, setDoc, updateDoc, serverTimestamp } = await loadFirestore()
       const userRef = doc(db, 'users', currentUser.uid)
       const userSnap = await getDoc(userRef)
 
@@ -59,7 +54,13 @@ export function AuthProvider({ children }) {
         if (Object.keys(updates).length > 0) {
           await updateDoc(userRef, updates).catch(() => {})
         }
-        setUserProfile({ ...data, ...updates, role })
+        const nextProfile = { ...data, ...updates, role }
+        setUserProfile(nextProfile)
+        try {
+          localStorage.setItem(`user_profile_cache_${currentUser.uid}`, JSON.stringify(nextProfile))
+        } catch {
+          // Ignore storage quota errors
+        }
       } else {
         // Create default profile for new user
         const defaultProfile = {
@@ -79,25 +80,48 @@ export function AuthProvider({ children }) {
         }
         await setDoc(userRef, defaultProfile)
         setUserProfile(defaultProfile)
+        try {
+          localStorage.setItem(`user_profile_cache_${currentUser.uid}`, JSON.stringify(defaultProfile))
+        } catch {
+          // Ignore storage quota errors
+        }
       }
     } catch (err) {
       console.error('Error fetching user profile:', err)
     }
   }, [])
 
-  // Listen to auth state changes
+  // Listen to auth state changes (hydrate cached profile immediately so LCP isn't blocked by network round-trip)
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
       if (currentUser) {
         currentUser.role = getUserRole(currentUser.email)
-      }
-      setUser(currentUser)
-      if (currentUser) {
-        await fetchUserProfile(currentUser)
+        setUser(currentUser)
+
+        let hadCache = false
+        try {
+          const cachedRaw = localStorage.getItem(`user_profile_cache_${currentUser.uid}`)
+          if (cachedRaw) {
+            const cachedProfile = JSON.parse(cachedRaw)
+            setUserProfile({ ...cachedProfile, role: currentUser.role })
+            setLoading(false)
+            hadCache = true
+          }
+        } catch {
+          // Ignore malformed cache
+        }
+
+        if (hadCache) {
+          fetchUserProfile(currentUser)
+        } else {
+          await fetchUserProfile(currentUser)
+          setLoading(false)
+        }
       } else {
+        setUser(null)
         setUserProfile(null)
+        setLoading(false)
       }
-      setLoading(false)
     })
 
     return unsubscribe
@@ -128,11 +152,12 @@ export function AuthProvider({ children }) {
     }
   }
 
-  // Sign in with Google
+  // Sign in with Google (lazy-loads popup resolver so apis.google.com iframe is only loaded when signing in)
   const loginWithGoogle = async () => {
     try {
       setError(null)
-      await signInWithPopup(auth, googleProvider)
+      const { browserPopupRedirectResolver } = await import('firebase/auth')
+      await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver)
       return { success: true }
     } catch (err) {
       setError(err.message)
@@ -143,6 +168,10 @@ export function AuthProvider({ children }) {
   // Sign out
   const logout = async () => {
     try {
+      if (user?.uid) {
+        localStorage.removeItem(`user_profile_cache_${user.uid}`)
+        localStorage.removeItem(`att_snapshot_${user.uid}`)
+      }
       await signOut(auth)
       return { success: true }
     } catch (err) {
@@ -169,13 +198,22 @@ export function AuthProvider({ children }) {
 
     try {
       setError(null)
+      const { db, doc, setDoc, updateDoc, serverTimestamp } = await loadFirestore()
       const userRef = doc(db, 'users', user.uid)
       const updateData = {
         ...data,
         updatedAt: serverTimestamp()
       }
       await updateDoc(userRef, updateData)
-      setUserProfile(prev => ({ ...prev, ...updateData }))
+      setUserProfile(prev => {
+        const merged = { ...prev, ...data }
+        try {
+          localStorage.setItem(`user_profile_cache_${user.uid}`, JSON.stringify(merged))
+        } catch {
+          // Ignore storage quota errors
+        }
+        return merged
+      })
 
       const targetGroupId = data.groupId !== undefined ? data.groupId : userProfile?.groupId
       if (targetGroupId) {
@@ -207,6 +245,7 @@ export function AuthProvider({ children }) {
 
     try {
       setError(null)
+      const { db, collection, query, where, getDocs, updateDoc, doc, setDoc, arrayUnion, serverTimestamp } = await loadFirestore()
       const groupsRef = collection(db, 'groups')
       const q = query(groupsRef, where('inviteCode', '==', inviteCode))
       const querySnapshot = await getDocs(q)
@@ -259,6 +298,7 @@ export function AuthProvider({ children }) {
 
     try {
       setError(null)
+      const { db, collection, addDoc, setDoc, doc, serverTimestamp } = await loadFirestore()
       const inviteCode = generateInviteCode()
       const groupData = {
         name: groupName,
@@ -305,6 +345,7 @@ export function AuthProvider({ children }) {
 
     try {
       setError(null)
+      const { db, doc, updateDoc, deleteDoc, arrayRemove, serverTimestamp } = await loadFirestore()
       const groupId = userProfile.groupId
       const groupRef = doc(db, 'groups', groupId)
       await updateDoc(groupRef, {
@@ -312,7 +353,6 @@ export function AuthProvider({ children }) {
         updatedAt: serverTimestamp()
       })
       try {
-        const { deleteDoc } = await import('firebase/firestore')
         await deleteDoc(doc(db, 'groups', groupId, 'members', user.uid))
       } catch {
         // Ignore if member doc does not exist

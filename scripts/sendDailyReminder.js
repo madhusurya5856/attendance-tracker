@@ -75,60 +75,82 @@ async function run() {
 
     let loggedW = 0
     let loggedP = 0
+    let weekPresent = 0
+    let weekHalf = 0
+    let weekAbsent = 0
+
+    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000)
+    const sevenDaysAgoIst = new Date(sevenDaysAgo.toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }))
+    const weekStartStr = `${sevenDaysAgoIst.getFullYear()}-${String(sevenDaysAgoIst.getMonth() + 1).padStart(2, '0')}-${String(sevenDaysAgoIst.getDate()).padStart(2, '0')}`
+
     for (const d of attSnap.docs) {
       const rec = d.data()
       if (rec.type === 'day' || d.id.startsWith('day_')) {
         if (rec.status === 'present') {
           loggedW += 1
           loggedP += 1
+          if (rec.date && rec.date >= weekStartStr && rec.date <= dateStr) weekPresent += 1
+        } else if (rec.status === 'half' || rec.status === 'half_day') {
+          loggedW += 1
+          loggedP += 0.5
+          if (rec.date && rec.date >= weekStartStr && rec.date <= dateStr) weekHalf += 1
         } else if (rec.status === 'absent') {
           loggedW += 1
+          if (rec.date && rec.date >= weekStartStr && rec.date <= dateStr) weekAbsent += 1
         }
       }
     }
 
-    const W = baseW + loggedW
-    const P = Math.min(W, baseP + loggedP)
+    const W = Math.round((baseW + loggedW) * 10) / 10
+    const P = Math.round(Math.min(W, baseP + loggedP) * 10) / 10
     const pct = W > 0 ? Math.round((P / W) * 10000) / 100 : 100
+    const prefs = userData.notificationPrefs || {}
 
-    let title = null
-    let body = null
-
-    if (isWorkingDay && !markedToday) {
-      title = '8:00 PM Attendance Check-In'
-      body = `Don't forget to mark today's attendance (${dateStr}). Current: ${pct.toFixed(1)}% (${P}/${W} days).`
-    } else if (W > 0 && pct < 76) {
-      title = 'Condonation Warning ⚠️'
-      body = `Your attendance is ${pct.toFixed(2)}% (below 76%). Attend continuously to stay safe!`
+    const messagesToSend = []
+    if (dayOfWeek === 1 && prefs.weeklyReport) {
+      messagesToSend.push({
+        title: `Weekly Attendance Summary 📊 (${pct.toFixed(1)}%)`,
+        body: `Last 7 days: ${weekPresent} Present, ${weekHalf} Half Day, ${weekAbsent} Absent • Overall: ${P}/${W} working days.`
+      })
     }
-
-    if (!title) continue
-
-    const response = await messaging.sendEachForMulticast({
-      tokens,
-      notification: { title, body },
-      data: { title, body, url: '/' },
-      webpush: { fcmOptions: { link: '/' } }
-    })
-
-    // Prune invalid/expired tokens cleanly
-    const invalidTokens = []
-    response.responses.forEach((resp, idx) => {
-      if (!resp.success) {
-        const code = resp.error?.code || ''
-        if (code.includes('registration-token-not-registered') || code.includes('invalid-argument')) {
-          invalidTokens.push(tokens[idx])
-        }
-      }
-    })
-
-    if (invalidTokens.length > 0) {
-      await db.doc(`users/${uid}`).update({
-        fcmTokens: admin.firestore.FieldValue.arrayRemove(...invalidTokens)
+    if (isWorkingDay && !markedToday && prefs.dailyReminder !== false) {
+      messagesToSend.push({
+        title: '8:00 PM Attendance Check-In',
+        body: `Don't forget to mark today's attendance (${dateStr}). Current: ${pct.toFixed(1)}% (${P}/${W} days).`
+      })
+    } else if (W > 0 && pct < 76 && prefs.condonationWarning !== false) {
+      messagesToSend.push({
+        title: 'Condonation Warning ⚠️',
+        body: `Your attendance is ${pct.toFixed(2)}% (below 76%). Attend continuously to stay safe!`
       })
     }
 
-    console.log(`User ${uid}: sent=${response.successCount}, failed=${response.failureCount}`)
+    for (const msg of messagesToSend) {
+      const response = await messaging.sendEachForMulticast({
+        tokens,
+        notification: { title: msg.title, body: msg.body },
+        data: { title: msg.title, body: msg.body, url: '/' },
+        webpush: { fcmOptions: { link: '/' } }
+      })
+
+      const invalidTokens = []
+      response.responses.forEach((resp, idx) => {
+        if (!resp.success) {
+          const code = resp.error?.code || ''
+          if (code.includes('registration-token-not-registered') || code.includes('invalid-argument')) {
+            invalidTokens.push(tokens[idx])
+          }
+        }
+      })
+
+      if (invalidTokens.length > 0) {
+        await db.doc(`users/${uid}`).update({
+          fcmTokens: admin.firestore.FieldValue.arrayRemove(...invalidTokens)
+        })
+      }
+
+      console.log(`User ${uid} (${msg.title}): sent=${response.successCount}, failed=${response.failureCount}`)
+    }
   }
 }
 

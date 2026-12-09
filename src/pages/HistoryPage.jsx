@@ -255,7 +255,7 @@ export function HistoryPage() {
           <div className="flex items-center gap-4">
             <StatusBadge percentage={currentPercentage} />
             <div className="text-right">
-              <p className={cn('text-2xl font-bold', currentPercentage >= 75 ? 'text-primary-600' : 'text-danger-600')}>
+              <p className={cn('text-2xl font-bold', currentPercentage >= 75 ? 'text-primary-700 dark:text-primary-400' : 'text-danger-600 dark:text-danger-400')}>
                 {currentPercentage.toFixed(2)}%
               </p>
               <p className="text-xs text-dark-500 dark:text-dark-400">
@@ -561,8 +561,8 @@ export function HistoryPage() {
                         onClick={() => handleCalendarAction(selectedCalDate, 'half', { session: info.session || 'morning' })}
                         className={cn(
                           (info.rawStatus === 'half' || info.rawStatus === 'half_day')
-                            ? 'bg-amber-500 text-white border-amber-500 hover:bg-amber-600 dark:text-dark-950'
-                            : 'border-amber-400/70 text-amber-700 dark:text-amber-300'
+                            ? 'bg-amber-400 text-dark-950 font-semibold border-amber-500 hover:bg-amber-500 dark:text-dark-950'
+                            : 'border-amber-500/70 text-amber-800 dark:text-amber-300'
                         )}
                         leftIcon={<Clock className="w-4 h-4" />}
                       >

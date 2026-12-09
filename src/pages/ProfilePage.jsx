@@ -108,7 +108,7 @@ export function ProfilePage() {
                   onChange={(e) => e.target.files[0] && handlePhotoChange(e.target.files[0])}
                   className="sr-only"
                 />
-                <div className="w-10 h-10 rounded-full bg-primary-600 text-white flex items-center justify-center shadow-lg hover:bg-primary-700 transition-colors">
+                <div className="w-10 h-10 rounded-full bg-primary-700 text-white flex items-center justify-center shadow-lg hover:bg-primary-800 transition-colors">
                   <Camera className="w-5 h-5" />
                 </div>
               </label>
@@ -343,7 +343,7 @@ export function ProfilePage() {
                       <ProgressRing percentage={percentage} size={50} strokeWidth={4} showPercentage={false} className="mx-auto sm:mx-0" />
                     </div>
                     <div className="text-right w-full sm:w-auto">
-                      <p className={cn('font-bold', percentage >= 75 ? 'text-primary-600' : 'text-danger-600')}>
+                      <p className={cn('font-bold', percentage >= 75 ? 'text-primary-700 dark:text-primary-400' : 'text-danger-600 dark:text-danger-400')}>
                         {percentage.toFixed(1)}%
                       </p>
                       <StatusBadge percentage={percentage} showIcon={false} className="mt-1" />

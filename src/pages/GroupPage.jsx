@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, lazy, Suspense } from 'react'
 import { useAuth } from '../contexts/AuthContext'
 import { useAttendance } from '../contexts/AttendanceContext'
 import { useToast } from '../contexts/ToastContext'
@@ -8,7 +8,9 @@ import { Input } from '../components/ui/Input'
 import { Modal } from '../components/ui/Modal'
 import { Avatar } from '../components/ui/Avatar'
 import { Badge } from '../components/ui/Badge'
-import { AdminFriendAttendancePanel } from '../components/admin/AdminFriendAttendancePanel'
+const AdminFriendAttendancePanel = lazy(() =>
+  import('../components/admin/AdminFriendAttendancePanel').then(m => ({ default: m.AdminFriendAttendancePanel }))
+)
 import { LoadingSpinner, Skeleton } from '../components/ui/LoadingScreen'
 import { Users, Plus, Copy, Check, X, Hash, Share2, Trash2, LogOut, Crown, UserCheck, UserMinus } from 'lucide-react'
 import { cn } from '../lib/utils'
@@ -230,7 +232,9 @@ export function GroupPage() {
 
       {/* Admin Controls — Mark Attendance for Friend */}
       {isAdmin && userProfile?.groupId && (
-        <AdminFriendAttendancePanel />
+        <Suspense fallback={null}>
+          <AdminFriendAttendancePanel />
+        </Suspense>
       )}
 
       {/* Create Group Modal */}
@@ -319,7 +323,7 @@ function MemberRow({ member, index, isCurrentUser, isOwner, removing, onRemove }
 
   return (
     <div className={cn('p-4 flex items-center gap-4 transition-colors', isCurrentUser && 'bg-primary-50 dark:bg-primary-900/10')}>
-      <div className="w-10 text-center font-bold text-dark-400 dark:text-dark-500">
+      <div className="w-10 text-center font-bold text-dark-500 dark:text-dark-400">
         {index + 1}
       </div>
 
@@ -344,7 +348,7 @@ function MemberRow({ member, index, isCurrentUser, isOwner, removing, onRemove }
 
       <div className="flex items-center gap-3">
         <div className="text-right hidden sm:block">
-          <p className={cn('font-bold', stats.percentage >= 75 ? 'text-primary-600' : 'text-danger-600')}>
+          <p className={cn('font-bold', stats.percentage >= 75 ? 'text-primary-700 dark:text-primary-400' : 'text-danger-600 dark:text-danger-400')}>
             {stats.percentage.toFixed(1)}%
           </p>
           <p className="text-xs text-dark-500 dark:text-dark-400">

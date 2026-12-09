@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { useAttendance } from '../contexts/AttendanceContext'
@@ -12,7 +12,9 @@ import { Modal } from '../components/ui/Modal'
 import { Skeleton } from '../components/ui/LoadingScreen'
 import { formatDate, getWeekDates, isPastDate, toLocalDateString, parseLocalDate } from '../lib/utils'
 import { getDateMetadata } from '../lib/attendance'
-import { AdminFriendAttendancePanel } from '../components/admin/AdminFriendAttendancePanel'
+const AdminFriendAttendancePanel = lazy(() =>
+  import('../components/admin/AdminFriendAttendancePanel').then(m => ({ default: m.AdminFriendAttendancePanel }))
+)
 import { PwaInstallPushBanner } from '../components/pwa/PwaInstallPushBanner'
 import {
   Calendar,
@@ -42,7 +44,6 @@ import {
   Check
 } from 'lucide-react'
 import { cn } from '../lib/utils'
-import html2canvas from 'html2canvas'
 
 export function DashboardPage() {
   const navigate = useNavigate()
@@ -237,6 +238,7 @@ ${safeMsg}
   const generateShareCard = async () => {
     if (!shareCardRef.current) return
     try {
+      const { default: html2canvas } = await import('html2canvas')
       const canvas = await html2canvas(shareCardRef.current, {
         backgroundColor: null,
         scale: 2,
@@ -353,7 +355,7 @@ ${safeMsg}
               <button
                 type="button"
                 onClick={() => setBannerCollapsed(c => !c)}
-                className="p-1.5 rounded-lg text-dark-500 hover:bg-dark-100 dark:hover:bg-dark-800"
+                className="p-1.5 rounded-lg text-dark-600 dark:text-dark-300 hover:bg-dark-100 dark:hover:bg-dark-800"
                 aria-label={bannerCollapsed ? 'Expand banner' : 'Collapse banner'}
               >
                 {bannerCollapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
@@ -361,7 +363,7 @@ ${safeMsg}
               <button
                 type="button"
                 onClick={() => setBannerDismissed(true)}
-                className="p-1.5 rounded-lg text-dark-500 hover:bg-dark-100 dark:hover:bg-dark-800"
+                className="p-1.5 rounded-lg text-dark-600 dark:text-dark-300 hover:bg-dark-100 dark:hover:bg-dark-800"
                 aria-label="Dismiss banner"
               >
                 <X className="w-4 h-4" />
@@ -587,14 +589,14 @@ ${safeMsg}
                       type="button"
                       onClick={() => setSelectedDate(date)}
                       className={cn(
-                        'w-full h-14 sm:h-16 rounded-xl flex flex-col items-center justify-center transition-all relative text-[11px] sm:text-xs font-medium px-0.5',
+                        'w-full min-w-0 overflow-hidden h-14 sm:h-16 rounded-xl flex flex-col items-center justify-center transition-all relative text-[11px] sm:text-xs font-medium px-0.5',
                         date === selectedDate
-                          ? 'bg-primary-600 text-white shadow-lg shadow-primary-500/25'
+                          ? 'bg-primary-700 text-white shadow-lg shadow-primary-500/25'
                           : holidayName && !rec
-                            ? 'bg-info-50 dark:bg-info-900/20 text-info-700 dark:text-info-300 border border-info-200 dark:border-info-800'
+                            ? 'bg-info-50 dark:bg-info-900/20 text-info-800 dark:text-info-300 border border-info-200 dark:border-info-800'
                             : isPastDate(date)
-                              ? 'bg-dark-100 dark:bg-dark-800 text-dark-600 dark:text-dark-400 hover:bg-primary-50 dark:hover:bg-primary-900/20'
-                              : 'bg-dark-50 dark:bg-dark-900 text-dark-400 dark:text-dark-500 hover:bg-primary-50 dark:hover:bg-primary-900/20'
+                              ? 'bg-dark-100 dark:bg-dark-800 text-dark-700 dark:text-dark-300 hover:bg-primary-50 dark:hover:bg-primary-900/20'
+                              : 'bg-dark-50 dark:bg-dark-900 text-dark-700 dark:text-dark-300 hover:bg-primary-50 dark:hover:bg-primary-900/20'
                       )}
                       aria-pressed={date === selectedDate}
                     >
@@ -660,8 +662,8 @@ ${safeMsg}
                 className={cn(
                   'justify-center text-sm sm:text-base',
                   (selectedStatus === 'half' || selectedStatus === 'half_day')
-                    ? 'bg-amber-500 text-white border-amber-500 hover:bg-amber-600 dark:bg-amber-500 dark:text-dark-950 dark:border-amber-500 dark:hover:bg-amber-400'
-                    : 'border-amber-400/60 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/20'
+                    ? 'bg-amber-400 text-dark-950 font-semibold border-amber-500 hover:bg-amber-500 dark:bg-amber-400 dark:text-dark-950 dark:border-amber-400 dark:hover:bg-amber-300'
+                    : 'border-amber-500/70 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/20'
                 )}
               >
                 Half Day (+0.5)
@@ -703,7 +705,7 @@ ${safeMsg}
                     className={cn(
                       'px-2.5 py-1 rounded-lg font-medium transition-all',
                       (!selectedSession || selectedSession === 'morning')
-                        ? 'bg-amber-500 text-white dark:text-dark-950 shadow-sm'
+                        ? 'bg-amber-400 text-dark-950 font-semibold shadow-sm'
                         : 'bg-white/70 dark:bg-dark-800 text-dark-700 dark:text-dark-300 hover:bg-amber-100 dark:hover:bg-amber-900/30'
                     )}
                   >
@@ -716,7 +718,7 @@ ${safeMsg}
                     className={cn(
                       'px-2.5 py-1 rounded-lg font-medium transition-all',
                       selectedSession === 'afternoon'
-                        ? 'bg-amber-500 text-white dark:text-dark-950 shadow-sm'
+                        ? 'bg-amber-400 text-dark-950 font-semibold shadow-sm'
                         : 'bg-white/70 dark:bg-dark-800 text-dark-700 dark:text-dark-300 hover:bg-amber-100 dark:hover:bg-amber-900/30'
                     )}
                   >
@@ -885,7 +887,11 @@ ${safeMsg}
       </Card>
 
       {/* Admin Controls — Mark Attendance for Friend */}
-      {isAdmin && <AdminFriendAttendancePanel />}
+      {isAdmin && (
+        <Suspense fallback={null}>
+          <AdminFriendAttendancePanel />
+        </Suspense>
+      )}
 
       {/* Quick Sync Input from College Portal */}
       <Card className="p-5 flex flex-col justify-between">
@@ -990,7 +996,7 @@ ${safeMsg}
               <p className="text-xs text-dark-500 dark:text-dark-400">
                 Projected ({simulated.presentDays}/{simulated.workingDays} days)
               </p>
-              <p className={cn('text-3xl font-bold', simulated.percentage >= 75 ? 'text-primary-600' : 'text-danger-600')}>
+              <p className={cn('text-3xl font-bold', simulated.percentage >= 75 ? 'text-primary-700 dark:text-primary-400' : 'text-danger-600 dark:text-danger-400')}>
                 {simulated.percentage.toFixed(2)}%
               </p>
               <p className="text-xs text-dark-500 dark:text-dark-400 mt-1">
@@ -1139,7 +1145,7 @@ function StatCard({ title, value, icon, subtitle, badge }) {
           <p className="text-sm text-dark-500 dark:text-dark-400 mb-1">{title}</p>
           <p className="text-2xl font-bold text-dark-900 dark:text-dark-100">{value}</p>
         </div>
-        <div className="text-dark-400 dark:text-dark-500">{icon}</div>
+        <div className="text-dark-500 dark:text-dark-400">{icon}</div>
       </div>
       <div className="mt-4 flex items-center justify-between gap-2">
         <span className="text-xs text-dark-600 dark:text-dark-400 truncate">{subtitle}</span>

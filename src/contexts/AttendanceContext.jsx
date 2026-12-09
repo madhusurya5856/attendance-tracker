@@ -58,6 +58,13 @@ const DEFAULT_GLOBAL_SEMESTER = {
   events: []
 }
 
+const DEFAULT_NOTIFICATION_PREFS = {
+  dailyReminder: true,
+  streakAlert: true,
+  condonationWarning: true,
+  weeklyReport: false
+}
+
 const AttendanceContext = createContext(null)
 
 export function AttendanceProvider({ children }) {
@@ -72,6 +79,7 @@ export function AttendanceProvider({ children }) {
   const [groupMembers, setGroupMembers] = useState([])
   const [reminders, setReminders] = useState([])
   const [completedReminderIds, setCompletedReminderIds] = useState([])
+  const [notificationPrefs, setNotificationPrefs] = useState(DEFAULT_NOTIFICATION_PREFS)
   const [error, setError] = useState(null)
   const knownReminderIdsRef = useRef(null)
   const knownEventIdsRef = useRef(null)
@@ -227,53 +235,104 @@ export function AttendanceProvider({ children }) {
     }
   }, [user, userProfile])
 
-  // Load all user attendance data
+  // Load all user attendance data (instant cache hydration + parallel Firestore queries)
   const loadData = useCallback(async (silent = false) => {
     if (!user) {
       setLoading(false)
       return
     }
 
+    const cacheKey = `att_snapshot_${user.uid}`
+    let hydratedFromCache = false
+
+    if (!silent) {
+      try {
+        const cachedRaw = localStorage.getItem(cacheKey)
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw)
+          if (Array.isArray(cached.subjects)) setSubjects(cached.subjects)
+          if (cached.timetable) setTimetable({ ...DEFAULT_TIMETABLE, ...cached.timetable })
+          if (cached.personalSemester) setPersonalSemester(cached.personalSemester)
+          if (cached.globalSemester) setGlobalSemester(cached.globalSemester)
+          if (Array.isArray(cached.completedReminderIds)) setCompletedReminderIds(cached.completedReminderIds)
+          if (cached.notificationPrefs) setNotificationPrefs(cached.notificationPrefs)
+          if (Array.isArray(cached.attendanceRecords)) setAttendanceRecords(cached.attendanceRecords)
+          if (Array.isArray(cached.semesterHistory)) setSemesterHistory(cached.semesterHistory)
+          if (Array.isArray(cached.groupMembers)) setGroupMembers(cached.groupMembers)
+          setLoading(false)
+          hydratedFromCache = true
+        }
+      } catch {
+        // Ignore malformed cache
+      }
+      if (!hydratedFromCache) setLoading(true)
+    }
+
     try {
       setError(null)
-      if (!silent) setLoading(true)
+      const groupId = userProfile?.groupId || null
 
-      // Load subjects
-      const subjectsRef = collection(db, 'users', user.uid, 'subjects')
-      const subjectsSnap = await getDocs(query(subjectsRef, orderBy('name')))
+      const subjectsPromise = getDocs(query(collection(db, 'users', user.uid, 'subjects'), orderBy('name')))
+      const timetablePromise = getDoc(doc(db, 'users', user.uid, 'settings', 'timetable'))
+      const semesterPromise = getDoc(doc(db, 'users', user.uid, 'settings', 'semester'))
+      const globalPromise = getDoc(doc(db, 'config', 'semester'))
+      const completedPromise = getDoc(doc(db, 'users', user.uid, 'settings', 'completedReminders'))
+      const notifPromise = getDoc(doc(db, 'users', user.uid, 'settings', 'notifications'))
+      const recordsPromise = getDocs(query(collection(db, 'users', user.uid, 'attendance'), orderBy('date', 'desc')))
+      const historyPromise = getDocs(query(collection(db, 'users', user.uid, 'semesterHistory'), orderBy('startDate', 'desc')))
+      const groupPromise = groupId ? getDoc(doc(db, 'groups', groupId)) : Promise.resolve(null)
+      const membersPromise = groupId ? getDocs(collection(db, 'groups', groupId, 'members')) : Promise.resolve(null)
+
+      const [
+        subjectsSnap,
+        timetableSnap,
+        semesterSnap,
+        globalSnap,
+        completedSnap,
+        notifSnap,
+        recordsSnap,
+        historySnap,
+        groupSnap,
+        membersSnap
+      ] = await Promise.all([
+        subjectsPromise,
+        timetablePromise,
+        semesterPromise,
+        globalPromise,
+        completedPromise,
+        notifPromise,
+        recordsPromise,
+        historyPromise,
+        groupPromise,
+        membersPromise
+      ])
+
       const subjectsData = subjectsSnap.docs.map(d => ({ id: d.id, ...d.data() }))
       setSubjects(subjectsData)
 
-      // Load timetable (with localStorage backup)
-      const timetableRef = doc(db, 'users', user.uid, 'settings', 'timetable')
-      const timetableSnap = await getDoc(timetableRef)
+      let mergedTimetable = DEFAULT_TIMETABLE
       if (timetableSnap.exists()) {
         const data = timetableSnap.data()
-        const merged = {
+        mergedTimetable = {
           ...DEFAULT_TIMETABLE,
           ...data,
           periodTimes: { ...DEFAULT_PERIOD_TIMES, ...(data.periodTimes || {}) },
           schedule: data.schedule || {}
         }
-        setTimetable(merged)
-        localStorage.setItem(`timetable_${user.uid}`, JSON.stringify(merged))
+        localStorage.setItem(`timetable_${user.uid}`, JSON.stringify(mergedTimetable))
       } else {
         const cached = localStorage.getItem(`timetable_${user.uid}`)
         if (cached) {
           try {
-            setTimetable({ ...DEFAULT_TIMETABLE, ...JSON.parse(cached) })
+            mergedTimetable = { ...DEFAULT_TIMETABLE, ...JSON.parse(cached) }
           } catch {
-            setTimetable(DEFAULT_TIMETABLE)
+            mergedTimetable = DEFAULT_TIMETABLE
           }
-        } else {
-          setTimetable(DEFAULT_TIMETABLE)
         }
       }
+      setTimetable(mergedTimetable)
 
-      // Load personal semester sync offsets
       let loadedPersonal = { baseWorkingDays: 0, basePresentDays: 0 }
-      const semesterRef = doc(db, 'users', user.uid, 'settings', 'semester')
-      const semesterSnap = await getDoc(semesterRef)
       if (semesterSnap.exists()) {
         const data = semesterSnap.data()
         loadedPersonal = {
@@ -297,9 +356,7 @@ export function AttendanceProvider({ children }) {
       }
       setPersonalSemester(loadedPersonal)
 
-      // Load global config/semester snapshot once for initial calculation
       let loadedGlobal = DEFAULT_GLOBAL_SEMESTER
-      const globalSnap = await getDoc(doc(db, 'config', 'semester'))
       if (globalSnap.exists()) {
         const gData = globalSnap.data()
         loadedGlobal = {
@@ -310,50 +367,60 @@ export function AttendanceProvider({ children }) {
         setGlobalSemester(loadedGlobal)
       }
 
-      // Load completed reminders for this student
-      const completedRef = doc(db, 'users', user.uid, 'settings', 'completedReminders')
-      const completedSnap = await getDoc(completedRef)
+      let loadedCompleted = []
       if (completedSnap.exists()) {
-        setCompletedReminderIds(completedSnap.data().completedIds || [])
+        loadedCompleted = completedSnap.data().completedIds || []
       } else {
         const cachedDone = localStorage.getItem(`completed_reminders_${user.uid}`)
         if (cachedDone) {
           try {
-            setCompletedReminderIds(JSON.parse(cachedDone))
+            loadedCompleted = JSON.parse(cachedDone)
           } catch {
-            setCompletedReminderIds([])
+            loadedCompleted = []
           }
         }
       }
+      setCompletedReminderIds(loadedCompleted)
 
-      // Load attendance records
-      const recordsRef = collection(db, 'users', user.uid, 'attendance')
-      const recordsSnap = await getDocs(query(recordsRef, orderBy('date', 'desc')))
+      let loadedNotifPrefs = { ...DEFAULT_NOTIFICATION_PREFS }
+      const cachedNotif = localStorage.getItem(`notification_prefs_${user.uid}`)
+      if (cachedNotif) {
+        try {
+          loadedNotifPrefs = { ...loadedNotifPrefs, ...JSON.parse(cachedNotif) }
+        } catch {
+          // Ignore malformed cache
+        }
+      }
+      if (notifSnap.exists()) {
+        loadedNotifPrefs = { ...loadedNotifPrefs, ...notifSnap.data() }
+      } else if (userProfile?.notificationPrefs) {
+        loadedNotifPrefs = { ...loadedNotifPrefs, ...userProfile.notificationPrefs }
+      }
+      const normalizedNotifPrefs = {
+        dailyReminder: loadedNotifPrefs.dailyReminder !== false,
+        streakAlert: loadedNotifPrefs.streakAlert !== false,
+        condonationWarning: loadedNotifPrefs.condonationWarning !== false,
+        weeklyReport: Boolean(loadedNotifPrefs.weeklyReport)
+      }
+      setNotificationPrefs(normalizedNotifPrefs)
+      localStorage.setItem(`notification_prefs_${user.uid}`, JSON.stringify(normalizedNotifPrefs))
+
       const recordsData = recordsSnap.docs.map(d => ({ id: d.id, ...d.data() }))
       setAttendanceRecords(recordsData)
 
-      // Load semester history
-      const historyRef = collection(db, 'users', user.uid, 'semesterHistory')
-      const historySnap = await getDocs(query(historyRef, orderBy('startDate', 'desc')))
       const historyData = historySnap.docs.map(d => ({ id: d.id, ...d.data() }))
       setSemesterHistory(historyData)
 
-      // Load squad members
-      if (userProfile?.groupId) {
-        const groupRef = doc(db, 'groups', userProfile.groupId)
-        const groupSnap = await getDoc(groupRef)
-
+      let nextMembersData = []
+      if (groupId && groupSnap) {
         if (!groupSnap.exists()) {
-          await updateDoc(doc(db, 'users', user.uid), { groupId: null }).catch(() => {})
-          setGroupMembers([])
+          updateDoc(doc(db, 'users', user.uid), { groupId: null }).catch(() => {})
         } else {
           const groupMeta = groupSnap.data() || {}
           const membersList = Array.isArray(groupMeta.members) ? groupMeta.members : []
 
-          // If this user was removed from the squad by the owner/admin, clean up their groupId instead of re-adding them
           if (membersList.length > 0 && !membersList.includes(user.uid)) {
-            await updateDoc(doc(db, 'users', user.uid), { groupId: null }).catch(() => {})
-            setGroupMembers([])
+            updateDoc(doc(db, 'users', user.uid), { groupId: null }).catch(() => {})
           } else {
             const mergedForCalc = { ...loadedGlobal, ...loadedPersonal }
             const currentDaily = recordsData.filter(r => r.type === 'day' || r.id?.startsWith('day_'))
@@ -361,45 +428,27 @@ export function AttendanceProvider({ children }) {
             const currentStreak = calculateStreak(currentDaily)
             const currentLongest = calculateLongestStreak(currentDaily)
 
-            await setDoc(
-              doc(db, 'groups', userProfile.groupId, 'members', user.uid),
-              {
-                uid: user.uid,
-                displayName: userProfile.displayName || user.displayName || user.email?.split('@')[0] || 'Student',
-                photoURL: userProfile.photoURL || user.photoURL || '',
-                branch: userProfile.branch || '',
-                semester: userProfile.semester || '',
-                rollNumber: userProfile.rollNumber || '',
-                stats: {
-                  attended: currentStats.presentDays,
-                  conducted: currentStats.workingDays,
-                  presentDays: currentStats.presentDays,
-                  workingDays: currentStats.workingDays,
-                  percentage: currentStats.percentage,
-                  streak: currentStreak,
-                  longestStreak: currentLongest,
-                  leavesLeft: currentStats.remainingLeavesAllowed,
-                  totalSemesterDays: currentStats.totalSemesterDays,
-                  minDaysNeeded: currentStats.minDaysNeeded
-                },
-                updatedAt: serverTimestamp()
-              },
-              { merge: true }
-            )
+            const freshMyStats = {
+              attended: currentStats.presentDays,
+              conducted: currentStats.workingDays,
+              presentDays: currentStats.presentDays,
+              workingDays: currentStats.workingDays,
+              percentage: currentStats.percentage,
+              streak: currentStreak,
+              longestStreak: currentLongest,
+              leavesLeft: currentStats.remainingLeavesAllowed,
+              totalSemesterDays: currentStats.totalSemesterDays,
+              minDaysNeeded: currentStats.minDaysNeeded
+            }
 
-            const membersSnap = await getDocs(collection(db, 'groups', userProfile.groupId, 'members'))
-            const membersData = membersSnap.docs
+            nextMembersData = (membersSnap?.docs || [])
               .filter(d => membersList.length === 0 || membersList.includes(d.id))
               .map(d => {
                 const data = d.data()
                 return {
                   uid: d.id,
                   ...data,
-                  userProfile: data,
-                  groupName: groupMeta.name || 'Squad',
-                  inviteCode: groupMeta.inviteCode || '',
-                  ownerId: groupMeta.ownerId || '',
-                  stats: data.stats || {
+                  stats: d.id === user.uid ? freshMyStats : (data.stats || {
                     attended: 0,
                     conducted: 0,
                     presentDays: 0,
@@ -410,15 +459,48 @@ export function AttendanceProvider({ children }) {
                     leavesLeft: 23,
                     totalSemesterDays: 93,
                     minDaysNeeded: 70
-                  }
+                  }),
+                  userProfile: data,
+                  groupName: groupMeta.name || 'Squad',
+                  inviteCode: groupMeta.inviteCode || '',
+                  ownerId: groupMeta.ownerId || ''
                 }
               })
 
-            setGroupMembers(membersData)
+            // Sync my fresh stats back to squad member doc in background (non-blocking)
+            setDoc(
+              doc(db, 'groups', groupId, 'members', user.uid),
+              {
+                uid: user.uid,
+                displayName: userProfile.displayName || user.displayName || user.email?.split('@')[0] || 'Student',
+                photoURL: userProfile.photoURL || user.photoURL || '',
+                branch: userProfile.branch || '',
+                semester: userProfile.semester || '',
+                rollNumber: userProfile.rollNumber || '',
+                stats: freshMyStats,
+                updatedAt: serverTimestamp()
+              },
+              { merge: true }
+            ).catch(() => {})
           }
         }
-      } else {
-        setGroupMembers([])
+      }
+      setGroupMembers(nextMembersData)
+
+      try {
+        localStorage.setItem(cacheKey, JSON.stringify({
+          subjects: subjectsData,
+          timetable: mergedTimetable,
+          personalSemester: loadedPersonal,
+          globalSemester: loadedGlobal,
+          completedReminderIds: loadedCompleted,
+          notificationPrefs: normalizedNotifPrefs,
+          attendanceRecords: recordsData,
+          semesterHistory: historyData,
+          groupMembers: nextMembersData
+        }))
+      } catch {
+        // Ignore storage quota errors
       }
     } catch (err) {
       console.error('Error loading attendance data:', err)
@@ -560,6 +642,33 @@ export function AttendanceProvider({ children }) {
     }
   }
 
+  // Persist notification toggles (dailyReminder, streakAlert, condonationWarning, weeklyReport)
+  const updateNotificationPrefs = async (partialPrefs) => {
+    const nextPrefs = {
+      ...notificationPrefs,
+      ...partialPrefs
+    }
+    setNotificationPrefs(nextPrefs)
+    if (!user) return { success: true, prefs: nextPrefs }
+
+    localStorage.setItem(`notification_prefs_${user.uid}`, JSON.stringify(nextPrefs))
+    try {
+      await setDoc(
+        doc(db, 'users', user.uid, 'settings', 'notifications'),
+        { ...nextPrefs, updatedAt: serverTimestamp() },
+        { merge: true }
+      )
+      await setDoc(
+        doc(db, 'users', user.uid),
+        { notificationPrefs: nextPrefs, updatedAt: serverTimestamp() },
+        { merge: true }
+      )
+      return { success: true, prefs: nextPrefs }
+    } catch (err) {
+      return { success: false, error: err.message, prefs: nextPrefs }
+    }
+  }
+
   // Admin-only: add shared calendar event (extra_working | holiday | exam)
   const addCalendarEvent = async (eventData) => {
     if (!isAdmin) return { success: false, error: 'Admin access required' }
@@ -591,36 +700,55 @@ export function AttendanceProvider({ children }) {
     return saveSemesterConfig({ events: nextEvents })
   }
 
-  // 1-Tap Daily Check-in: 'present' | 'half' | 'absent' | 'holiday' | null
+  // 1-Tap Daily Check-in: 'present' | 'half' | 'absent' | 'holiday' | null (with instant Optimistic UI)
   const logDailyAttendance = async (date, status, extra = {}) => {
     if (!user) return { success: false, error: 'Not authenticated' }
 
-    try {
-      const recordId = `day_${date}`
-      const recordRef = doc(db, 'users', user.uid, 'attendance', recordId)
+    const prevRecords = attendanceRecords
+    const recordId = `day_${date}`
+    const recordRef = doc(db, 'users', user.uid, 'attendance', recordId)
 
-      let nextRecords
-      if (!status) {
-        await deleteDoc(recordRef)
-        nextRecords = attendanceRecords.filter(r => r.id !== recordId && !(r.date === date && r.type === 'day'))
-      } else {
-        const payload = {
-          type: 'day',
-          date,
-          status,
-          ...(status === 'half' && extra?.session ? { session: extra.session } : {}),
-          timestamp: serverTimestamp()
-        }
-        await setDoc(recordRef, payload)
-        const filtered = attendanceRecords.filter(r => r.id !== recordId && !(r.date === date && r.type === 'day'))
-        nextRecords = [{ id: recordId, ...payload }, ...filtered].sort((a, b) => b.date.localeCompare(a.date))
+    let nextRecords
+    let writeOp
+    if (!status) {
+      nextRecords = prevRecords.filter(r => r.id !== recordId && !(r.date === date && r.type === 'day'))
+      writeOp = () => deleteDoc(recordRef)
+    } else {
+      const localRecord = {
+        id: recordId,
+        type: 'day',
+        date,
+        status,
+        ...(status === 'half' && extra?.session ? { session: extra.session } : {})
       }
+      const filtered = prevRecords.filter(r => r.id !== recordId && !(r.date === date && r.type === 'day'))
+      nextRecords = [localRecord, ...filtered].sort((a, b) => b.date.localeCompare(a.date))
+      writeOp = () => setDoc(recordRef, {
+        ...localRecord,
+        timestamp: serverTimestamp()
+      })
+    }
 
-      setAttendanceRecords(nextRecords)
+    // Apply immediately so UI updates without waiting on network
+    setAttendanceRecords(nextRecords)
+    try {
+      const cachedRaw = localStorage.getItem(`att_snapshot_${user.uid}`)
+      if (cachedRaw) {
+        const parsed = JSON.parse(cachedRaw)
+        localStorage.setItem(`att_snapshot_${user.uid}`, JSON.stringify({ ...parsed, attendanceRecords: nextRecords }))
+      }
+    } catch {
+      // Ignore cache error
+    }
+
+    try {
+      await writeOp()
       const nextDaily = nextRecords.filter(r => r.type === 'day' || r.id?.startsWith('day_'))
-      await syncSquadMemberStats(nextDaily, semesterConfig)
+      syncSquadMemberStats(nextDaily, semesterConfig).catch(() => {})
       return { success: true }
     } catch (err) {
+      // Roll back optimistic state if Firestore write failed
+      setAttendanceRecords(prevRecords)
       return { success: false, error: err.message }
     }
   }
@@ -982,18 +1110,19 @@ export function AttendanceProvider({ children }) {
     return alerts
   }, [getOverallStats, dailyRecords, sharedEvents])
 
-  // Local 8:00 PM Daily Check-In Reminder + < 76% Condonation Warning push notifications
+  // Local 8:00 PM Daily Check-In, Streak Alert, < 76% Condonation Warning & Monday Weekly Summary notifications
   useEffect(() => {
     if (!user || typeof window === 'undefined' || !('Notification' in window)) return
     if (Notification.permission !== 'granted') return
 
     const stats = getOverallStats()
-    const todayStr = toLocalDateString(new Date())
+    const now = new Date()
+    const todayStr = toLocalDateString(now)
     const todayRecord = dailyRecords.find(r => r.date === todayStr)
     const meta = getDateMetadata(todayStr, sharedEvents)
 
     // 1. Condonation warning if attendance drops below 76%
-    if (stats.workingDays > 0 && stats.percentage < 76) {
+    if (notificationPrefs.condonationWarning && stats.workingDays > 0 && stats.percentage < 76) {
       const warnKey = `condonation_warn_${todayStr}_${stats.workingDays}_${stats.presentDays}`
       if (!localStorage.getItem(warnKey)) {
         localStorage.setItem(warnKey, '1')
@@ -1006,22 +1135,58 @@ export function AttendanceProvider({ children }) {
       }
     }
 
-    // 2. Local 8:00 PM daily check-in reminder if today is an unmarked working day
+    // 2. Monday Weekly Attendance Summary report
+    if (notificationPrefs.weeklyReport && now.getDay() === 1) {
+      const weeklyKey = `weekly_report_sent_${user.uid}_${todayStr}`
+      if (!localStorage.getItem(weeklyKey)) {
+        localStorage.setItem(weeklyKey, '1')
+        const weekAgo = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7)
+        const weekAgoStr = toLocalDateString(weekAgo)
+        const last7 = dailyRecords.filter(r => r.date >= weekAgoStr && r.date < todayStr)
+        const pCount = last7.filter(r => r.status === 'present').length
+        const hCount = last7.filter(r => r.status === 'half' || r.status === 'half_day').length
+        const aCount = last7.filter(r => r.status === 'absent').length
+
+        showLocalNotification({
+          title: 'Weekly Attendance Summary 📊',
+          body: `Last 7 days: ${pCount} Present, ${hCount} Half Day, ${aCount} Absent • Overall: ${stats.percentage.toFixed(1)}% (${stats.presentDays}/${stats.workingDays})`,
+          url: '/',
+          tag: 'weekly-summary'
+        })
+      }
+    }
+
+    // 3. Local 8:00 PM daily check-in reminder (and streak-at-risk alert) if today is an unmarked working day
     if (todayRecord || meta.effectiveHolidayName) return
 
     const checkAndNotify8pm = () => {
-      const key = `daily_reminded_${todayStr}`
-      if (localStorage.getItem(key)) return
-      localStorage.setItem(key, '1')
-      showLocalNotification({
-        title: '8:00 PM Attendance Check-In',
-        body: "You haven't marked today's attendance yet. Tap to mark Present or Absent.",
-        url: '/',
-        tag: 'daily-8pm-reminder'
-      })
+      if (notificationPrefs.dailyReminder) {
+        const key = `daily_reminded_${todayStr}`
+        if (!localStorage.getItem(key)) {
+          localStorage.setItem(key, '1')
+          showLocalNotification({
+            title: '8:00 PM Attendance Check-In',
+            body: "You haven't marked today's attendance yet. Tap to mark Present, Half Day, or Absent.",
+            url: '/',
+            tag: 'daily-8pm-reminder'
+          })
+        }
+      }
+
+      if (notificationPrefs.streakAlert && stats.streak >= 2) {
+        const streakKey = `streak_risk_${todayStr}`
+        if (!localStorage.getItem(streakKey)) {
+          localStorage.setItem(streakKey, '1')
+          showLocalNotification({
+            title: `Protect Your ${stats.streak}-Day Streak 🔥`,
+            body: "Mark today's attendance before midnight so you don't lose your streak!",
+            url: '/',
+            tag: 'streak-alert'
+          })
+        }
+      }
     }
 
-    const now = new Date()
     const eightPm = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 20, 0, 0, 0)
     const msUntilEightPm = eightPm.getTime() - now.getTime()
 
@@ -1032,7 +1197,7 @@ export function AttendanceProvider({ children }) {
 
     const timerId = setTimeout(checkAndNotify8pm, msUntilEightPm)
     return () => clearTimeout(timerId)
-  }, [user, dailyRecords, sharedEvents, getOverallStats])
+  }, [user, dailyRecords, sharedEvents, getOverallStats, notificationPrefs])
 
   const unreadAlertCount = useMemo(() => {
     const pendingReminders = reminders.filter(r => !completedReminderIds.includes(r.id)).length
@@ -1083,6 +1248,59 @@ export function AttendanceProvider({ children }) {
       }))
   }, [groupMembers, user])
 
+    const getWeeklySummaryData = useCallback(() => {
+    const now = new Date()
+    const todayStr = toLocalDateString(now)
+    const startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)
+    const startStr = toLocalDateString(startDate)
+
+    const weekRecords = dailyRecords.filter(r => r.date >= startStr && r.date <= todayStr)
+    const presentCount = weekRecords.filter(r => r.status === 'present').length
+    const halfCount = weekRecords.filter(r => r.status === 'half' || r.status === 'half_day').length
+    const absentCount = weekRecords.filter(r => r.status === 'absent').length
+    const holidayCount = weekRecords.filter(r => r.status === 'holiday').length
+    const weekWorking = presentCount + halfCount + absentCount
+    const weekPoints = Math.round((presentCount + halfCount * 0.5) * 10) / 10
+    const weekPct = weekWorking > 0 ? Math.round((weekPoints / weekWorking) * 1000) / 10 : 100
+    const overall = getOverallStats()
+
+    return {
+      startStr,
+      todayStr,
+      presentCount,
+      halfCount,
+      absentCount,
+      holidayCount,
+      weekWorking,
+      weekPoints,
+      weekPct,
+      overall
+    }
+  }, [dailyRecords, getOverallStats])
+
+  const sendWeeklyReportNow = async () => {
+    const summary = getWeeklySummaryData()
+    const title = `Weekly Attendance Summary — ${summary.overall.percentage.toFixed(1)}%`
+    const body = `Last 7 days: ${summary.presentCount} Present, ${summary.halfCount} Half Day, ${summary.absentCount} Absent (${summary.weekPoints}/${summary.weekWorking}) • Streak: ${summary.overall.streak}d`
+
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'default') {
+        await enablePushNotifications()
+      }
+      if (Notification.permission === 'granted') {
+        await showLocalNotification({
+          title,
+          body,
+          url: '/',
+          tag: 'weekly-summary-manual'
+        })
+        return { success: true, notified: true, summary, title, body }
+      }
+    }
+
+    return { success: true, notified: false, summary, title, body }
+  }
+
   const value = {
     loading,
     error,
@@ -1096,6 +1314,7 @@ export function AttendanceProvider({ children }) {
     groupMembers,
     reminders,
     completedReminderIds,
+    notificationPrefs,
     smartAlerts,
     unreadAlertCount,
     // Actions
@@ -1117,9 +1336,12 @@ export function AttendanceProvider({ children }) {
     deleteReminder,
     toggleReminderComplete,
     enablePushNotifications,
+    updateNotificationPrefs,
+    sendWeeklyReportNow,
     refreshData: () => loadData(true),
     // Computed
     getOverallStats,
+    getWeeklySummaryData,
     getSubjectStats,
     getSimulatedStats,
     getChallengeProgress,

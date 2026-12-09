@@ -241,7 +241,7 @@ function SubjectCard({ subject, stats, status, onEdit, onDelete }) {
         <div className="space-y-3">
           <div className="flex items-center justify-between text-sm">
             <span className="text-dark-600 dark:text-dark-400">Attendance</span>
-            <span className={cn('font-bold', stats.percentage >= 75 ? 'text-primary-600' : 'text-danger-600')}>
+            <span className={cn('font-bold', stats.percentage >= 75 ? 'text-primary-700 dark:text-primary-400' : 'text-danger-600 dark:text-danger-400')}>
               {stats.percentage.toFixed(1)}%
             </span>
           </div>

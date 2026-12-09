@@ -85,9 +85,9 @@ function ToastItem({ toast, onDismiss }) {
       aria-live="polite"
     >
       <div className="flex-shrink-0 mt-0.5">
-        <Icon className={`w-5 h-5 ${toast.type === 'success' ? 'text-primary-600' :
-          toast.type === 'error' ? 'text-danger-600' :
-          toast.type === 'warning' ? 'text-warning-600' : 'text-info-600'}`} />
+        <Icon className={`w-5 h-5 ${toast.type === 'success' ? 'text-primary-700 dark:text-primary-400' :
+          toast.type === 'error' ? 'text-danger-600 dark:text-danger-400' :
+          toast.type === 'warning' ? 'text-warning-600 dark:text-warning-400' : 'text-info-600 dark:text-info-400'}`} />
       </div>
       <div className="flex-1 min-w-0">
         <p className="text-sm font-medium text-dark-900 dark:text-dark-100">
@@ -96,7 +96,7 @@ function ToastItem({ toast, onDismiss }) {
       </div>
       <button
         onClick={() => onDismiss(toast.id)}
-        className="flex-shrink-0 text-dark-400 hover:text-dark-600 dark:text-dark-500 dark:hover:text-dark-300 transition-colors"
+        className="flex-shrink-0 text-dark-500 hover:text-dark-700 dark:text-dark-400 dark:hover:text-dark-200 transition-colors"
         aria-label="Dismiss"
       >
         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">

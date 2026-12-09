@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="scroll-pt-20">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -14,10 +14,26 @@
     <title>Attendance Tracker | College Squad</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="preconnect" href="https://lh3.googleusercontent.com" crossorigin>
+    <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin>
+    <link rel="dns-prefetch" href="https://identitytoolkit.googleapis.com">
+    <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+    <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet"></noscript>
+    <style>
+      html,body{margin:0;min-height:100%;font-family:Inter,system-ui,-apple-system,sans-serif;background:#f8fafc;color:#0f172a}
+      html.dark,html.dark body{background:#020617;color:#f8fafc}
+    </style>
+    <script>
+      try{if(JSON.parse(localStorage.getItem('darkMode'))===true){document.documentElement.classList.add('dark')}}catch(e){}
+    </script>
   </head>
   <body class="min-h-screen bg-dark-50 dark:bg-dark-950 text-dark-900 dark:text-dark-50 antialiased">
-    <div id="root"></div>
+    <div id="root">
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px">
+        <div style="width:48px;height:48px;border-radius:14px;background:linear-gradient(135deg,#15803d,#2563eb);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:20px">A</div>
+        <p style="margin:0;font-size:15px;opacity:.8">Loading Attendance Tracker...</p>
+      </div>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

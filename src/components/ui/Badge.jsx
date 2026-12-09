@@ -8,7 +8,7 @@ export function Badge({ children, variant = 'default', className = '', dot = fal
     warning: 'bg-warning-100 text-warning-800 dark:bg-warning-900/30 dark:text-warning-400',
     danger: 'bg-danger-100 text-danger-800 dark:bg-danger-900/30 dark:text-danger-400',
     info: 'bg-info-100 text-info-800 dark:bg-info-900/30 dark:text-info-400',
-    gold: 'bg-gradient-to-r from-warning-400 to-warning-600 text-white',
+    gold: 'bg-gradient-to-r from-warning-300 via-warning-400 to-warning-500 text-dark-950 font-semibold',
     outline: 'border border-dark-200 dark:border-dark-700 bg-transparent text-dark-700 dark:text-dark-300'
   }
 
@@ -30,7 +30,7 @@ export function Badge({ children, variant = 'default', className = '', dot = fal
             variant === 'danger' && 'bg-danger-500',
             variant === 'info' && 'bg-info-500',
             variant === 'default' && 'bg-dark-400',
-            variant === 'gold' && 'bg-white/50'
+            variant === 'gold' && 'bg-dark-950/60'
           )}
         />
       )}

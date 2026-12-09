@@ -210,8 +210,8 @@ export function AdminFriendAttendancePanel() {
                         </button>
                       )}
                     </div>
-                    <p className="text-xs text-dark-500 dark:text-dark-400">
-                      <span className={cn('font-bold', pct >= 75 ? 'text-primary-600' : 'text-danger-600')}>
+                    <p className="text-xs text-dark-600 dark:text-dark-400">
+                      <span className={cn('font-bold', pct >= 75 ? 'text-primary-700 dark:text-primary-400' : 'text-danger-600 dark:text-danger-400')}>
                         {pct.toFixed(1)}%
                       </span>
                       {' • '}
@@ -230,7 +230,7 @@ export function AdminFriendAttendancePanel() {
                     className={cn(
                       isPresent
                         ? 'ring-2 ring-primary-400/50'
-                        : 'border-primary-500/40 text-primary-600 dark:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20'
+                        : 'border-primary-500/40 text-primary-700 dark:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20'
                     )}
                     leftIcon={<CheckCircle className="w-4 h-4" />}
                   >
@@ -244,8 +244,8 @@ export function AdminFriendAttendancePanel() {
                     onClick={() => handleMark(member, 'half')}
                     className={cn(
                       isHalf
-                        ? 'bg-amber-500 text-white border-amber-500 hover:bg-amber-600 dark:bg-amber-500 dark:text-dark-950 dark:border-amber-500 dark:hover:bg-amber-400 ring-2 ring-amber-400/50'
-                        : 'border-amber-400/50 text-amber-700 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/25'
+                        ? 'bg-amber-400 text-dark-950 font-semibold border-amber-500 hover:bg-amber-500 dark:bg-amber-400 dark:text-dark-950 dark:border-amber-400 dark:hover:bg-amber-300 ring-2 ring-amber-400/50'
+                        : 'border-amber-500/60 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/25'
                     )}
                     leftIcon={<Clock className="w-4 h-4" />}
                   >

@@ -10,17 +10,35 @@ import { Avatar } from '../components/ui/Avatar'
 import { Badge } from '../components/ui/Badge'
 import { Modal } from '../components/ui/Modal'
 import { LoadingScreen } from '../components/ui/LoadingScreen'
-import { Sun, Moon, Monitor, Bell, Shield, Trash2, Download, Upload, RotateCcw, Info, AlertTriangle, Calendar, Flame } from 'lucide-react'
-import { cn } from '../lib/utils'
+import { Sun, Moon, Monitor, Bell, Shield, Trash2, Download, Upload, RotateCcw, Info, AlertTriangle, Calendar, Flame, Send, MessageCircle } from 'lucide-react'
+import { cn, formatDate } from '../lib/utils'
 
 export function SettingsPage() {
   const { user, userProfile, isAdmin, logout } = useAuth()
-  const { subjects, archiveSemester, enablePushNotifications, refreshData } = useAttendance()
+  const {
+    subjects,
+    archiveSemester,
+    enablePushNotifications,
+    notificationPrefs,
+    updateNotificationPrefs,
+    sendWeeklyReportNow,
+    getWeeklySummaryData,
+    refreshData
+  } = useAttendance()
   const { darkMode, systemPreference, setLightMode, setDarkMode } = useTheme()
   const { success: toastSuccess, error: toastError } = useToast()
 
   const [enablingPush, setEnablingPush] = useState(false)
+  const [sendingWeekly, setSendingWeekly] = useState(false)
+  const [showWeeklyModal, setShowWeeklyModal] = useState(false)
   const [pushPerm, setPushPerm] = useState(() => (typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'))
+
+  const notifications = notificationPrefs || {
+    dailyReminder: true,
+    streakAlert: true,
+    condonationWarning: true,
+    weeklyReport: false
+  }
 
   const handleEnablePush = async () => {
     setEnablingPush(true)
@@ -40,12 +58,37 @@ export function SettingsPage() {
     }
   }
 
-  const [notifications, setNotifications] = useState({
-    dailyReminder: true,
-    streakAlert: true,
-    condonationWarning: true,
-    weeklyReport: false
-  })
+  const handleToggleNotification = async (key, checked) => {
+    const res = await updateNotificationPrefs({ [key]: checked })
+    if (res.success) {
+      if (key === 'weeklyReport' && checked) {
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission !== 'granted') {
+          await handleEnablePush()
+        }
+        toastSuccess('Weekly Summary enabled! Reports trigger every Monday & can be sent anytime below.')
+      } else {
+        toastSuccess('Notification preference saved')
+      }
+    } else {
+      toastError(res.error || 'Could not save notification preference')
+    }
+  }
+
+  const handleSendWeeklyNow = async () => {
+    setSendingWeekly(true)
+    const res = await sendWeeklyReportNow()
+    setSendingWeekly(false)
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      setPushPerm(Notification.permission)
+    }
+    setShowWeeklyModal(true)
+    if (res.notified) {
+      toastSuccess('Weekly Summary notification sent!')
+    }
+  }
+
+  const weeklySummary = getWeeklySummaryData()
+
   const [exportData, setExportData] = useState(null)
   const [showExportModal, setShowExportModal] = useState(false)
   const [showDangerZone, setShowDangerZone] = useState(false)
@@ -226,17 +269,39 @@ export function SettingsPage() {
                   <p className="text-sm text-dark-500 dark:text-dark-400">{item.description}</p>
                 </div>
               </div>
-              <label className="relative inline-flex items-center cursor-pointer">
+              <label className="relative inline-flex items-center cursor-pointer" aria-label={item.label}>
                 <input
                   type="checkbox"
-                  checked={notifications[item.key]}
-                  onChange={(e) => setNotifications(prev => ({ ...prev, [item.key]: e.target.checked }))}
+                  checked={Boolean(notifications[item.key])}
+                  onChange={(e) => handleToggleNotification(item.key, e.target.checked)}
                   className="sr-only peer"
                 />
                 <div className="w-11 h-6 bg-dark-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary-300 dark:peer-focus:ring-primary-800 rounded-full peer dark:bg-dark-700 peer-checked:after:translate-x-full rtl:peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all dark:border-dark-600 peer-checked:bg-primary-600" />
               </label>
             </div>
           ))}
+
+          {notifications.weeklyReport && (
+            <div className="p-3.5 rounded-xl bg-primary-50/70 dark:bg-primary-900/15 border border-primary-200 dark:border-primary-800/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="text-xs sm:text-sm">
+                <p className="font-semibold text-dark-900 dark:text-dark-100">
+                  Weekly Summary Active ({weeklySummary.weekPoints}/{weeklySummary.weekWorking} days this week)
+                </p>
+                <p className="text-dark-600 dark:text-dark-400">
+                  Sends every Monday automatically, or tap to preview & send now.
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="primary"
+                loading={sendingWeekly}
+                onClick={handleSendWeeklyNow}
+                leftIcon={<Send className="w-4 h-4" />}
+              >
+                Send / View Weekly Report
+              </Button>
+            </div>
+          )}
         </div>
       </Card>
 
@@ -421,6 +486,62 @@ export function SettingsPage() {
                 Delete Account
               </Button>
             </div>
+          </div>
+        </div>
+      </Modal>
+      {/* Weekly Summary Report Modal */}
+      <Modal
+        isOpen={showWeeklyModal}
+        onClose={() => setShowWeeklyModal(false)}
+        title="Weekly Attendance Summary"
+      >
+        <div className="space-y-4">
+          <div className="p-4 rounded-xl bg-dark-50 dark:bg-dark-800 border border-dark-200 dark:border-dark-700 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-dark-600 dark:text-dark-400">
+                {formatDate(weeklySummary.startStr, { day: 'numeric', month: 'short' })} – {formatDate(weeklySummary.todayStr, { day: 'numeric', month: 'short' })}
+              </span>
+              <Badge variant={weeklySummary.overall.percentage >= 75 ? 'success' : 'danger'}>
+                Overall {weeklySummary.overall.percentage.toFixed(1)}%
+              </Badge>
+            </div>
+            <div className="grid grid-cols-3 gap-2 pt-2 text-center">
+              <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-900/25">
+                <p className="text-lg font-bold text-primary-700 dark:text-primary-400">{weeklySummary.presentCount}</p>
+                <p className="text-xs text-dark-600 dark:text-dark-400">Present</p>
+              </div>
+              <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-900/25">
+                <p className="text-lg font-bold text-amber-700 dark:text-amber-300">{weeklySummary.halfCount}</p>
+                <p className="text-xs text-dark-600 dark:text-dark-400">Half Day</p>
+              </div>
+              <div className="p-2.5 rounded-lg bg-red-50 dark:bg-red-900/25">
+                <p className="text-lg font-bold text-danger-600 dark:text-danger-400">{weeklySummary.absentCount}</p>
+                <p className="text-xs text-dark-600 dark:text-dark-400">Absent</p>
+              </div>
+            </div>
+            <p className="text-xs text-dark-600 dark:text-dark-400 pt-1">
+              Total Present / Working: <strong>{weeklySummary.overall.presentDays}/{weeklySummary.overall.workingDays} days</strong> • Streak: <strong>{weeklySummary.overall.streak} days</strong>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              variant="outline"
+              onClick={() => {
+                const msg = encodeURIComponent(
+                  `📊 Weekly Attendance Summary (${userProfile?.displayName || 'Student'})\n` +
+                  `🗓 ${formatDate(weeklySummary.startStr, { day: 'numeric', month: 'short' })} - ${formatDate(weeklySummary.todayStr, { day: 'numeric', month: 'short' })}\n` +
+                  `✅ Present: ${weeklySummary.presentCount} | ◐ Half Day: ${weeklySummary.halfCount} | ❌ Absent: ${weeklySummary.absentCount}\n` +
+                  `📈 Overall: ${weeklySummary.overall.percentage.toFixed(1)}% (${weeklySummary.overall.presentDays}/${weeklySummary.overall.workingDays} days)\n` +
+                  `🔥 Streak: ${weeklySummary.overall.streak} days`
+                )
+                window.open(`https://wa.me/?text=${msg}`, '_blank', 'noopener,noreferrer')
+              }}
+              leftIcon={<MessageCircle className="w-4 h-4 text-primary-700 dark:text-primary-400" />}
+            >
+              Share to WhatsApp
+            </Button>
+            <Button onClick={() => setShowWeeklyModal(false)}>Done</Button>
           </div>
         </div>
       </Modal>
