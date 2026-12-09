@@ -93,7 +93,14 @@ export function AuthProvider({ children }) {
 
   // Listen to auth state changes (hydrate cached profile immediately so LCP isn't blocked by network round-trip)
   useEffect(() => {
+    let resolvedOnce = false
+    const safetyTimer = setTimeout(() => {
+      if (!resolvedOnce) setLoading(false)
+    }, 5000)
+
     const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
+      resolvedOnce = true
+      clearTimeout(safetyTimer)
       if (currentUser) {
         currentUser.role = getUserRole(currentUser.email)
         setUser(currentUser)
@@ -116,7 +123,11 @@ export function AuthProvider({ children }) {
         if (hadCache) {
           fetchUserProfile(currentUser)
         } else {
-          await fetchUserProfile(currentUser)
+          // Guard against stalled Firestore networks on mobile so initial render never hangs forever
+          await Promise.race([
+            fetchUserProfile(currentUser),
+            new Promise((resolve) => setTimeout(resolve, 3500))
+          ])
           setLoading(false)
         }
       } else {
@@ -126,7 +137,10 @@ export function AuthProvider({ children }) {
       }
     })
 
-    return unsubscribe
+    return () => {
+      clearTimeout(safetyTimer)
+      unsubscribe()
+    }
   }, [fetchUserProfile])
 
   // Sign up with email/password

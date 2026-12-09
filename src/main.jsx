@@ -9,7 +9,7 @@ import './index.css'
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/' }).catch(() => {})
+    navigator.serviceWorker.register('/firebase-messaging-sw.js', { scope: '/', updateViaCache: 'none' }).catch(() => {})
   })
 }
 

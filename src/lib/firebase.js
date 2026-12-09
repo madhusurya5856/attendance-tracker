@@ -16,7 +16,7 @@ export function registerServiceWorker() {
   }
   if (!swRegistrationPromise) {
     swRegistrationPromise = navigator.serviceWorker
-      .register('/firebase-messaging-sw.js', { scope: '/' })
+      .register('/firebase-messaging-sw.js', { scope: '/', updateViaCache: 'none' })
       .catch((err) => {
         console.warn('Service worker registration failed:', err)
         return null
