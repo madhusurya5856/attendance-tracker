@@ -579,6 +579,58 @@ export function AttendanceProvider({ children }) {
     loadData()
   }, [loadData])
 
+  // Real-time listener on current user's attendance & personal semester offsets (live updates without refresh)
+  useEffect(() => {
+    if (!userUid) return
+
+    const unsubRecords = onSnapshot(
+      query(collection(db, 'users', userUid, 'attendance'), orderBy('date', 'desc')),
+      (snap) => {
+        const recordsData = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+        setAttendanceRecords(recordsData)
+        try {
+          const cachedRaw = localStorage.getItem(`att_snapshot_${userUid}`)
+          if (cachedRaw) {
+            const parsed = JSON.parse(cachedRaw)
+            localStorage.setItem(`att_snapshot_${userUid}`, JSON.stringify({ ...parsed, attendanceRecords: recordsData }))
+          }
+        } catch {
+          // Ignore cache error
+        }
+      },
+      (err) => {
+        console.error('Error listening to user attendance:', err)
+      }
+    )
+
+    const unsubPersonalSem = onSnapshot(
+      doc(db, 'users', userUid, 'settings', 'semester'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data()
+          const nextPersonal = {
+            baseWorkingDays: Number(data.baseWorkingDays) || 0,
+            basePresentDays: Number(data.basePresentDays) || 0
+          }
+          setPersonalSemester(nextPersonal)
+          try {
+            localStorage.setItem(`semester_${userUid}`, JSON.stringify(nextPersonal))
+          } catch {
+            // Ignore cache error
+          }
+        }
+      },
+      (err) => {
+        console.error('Error listening to personal semester settings:', err)
+      }
+    )
+
+    return () => {
+      unsubRecords()
+      unsubPersonalSem()
+    }
+  }, [userUid])
+
   // Real-time listener on squad members so profile photos, names, and stats sync live to everyone
   useEffect(() => {
     if (!userUid || !userGroupId) return

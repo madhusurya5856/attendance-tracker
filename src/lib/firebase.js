@@ -10,13 +10,25 @@ if (import.meta.env.DEV && import.meta.env.VITE_USE_EMULATORS === 'true') {
 
 let swRegistrationPromise = null
 
+export function getServiceWorkerUrl() {
+  const params = new URLSearchParams({
+    apiKey: import.meta.env.VITE_FIREBASE_API_KEY || '',
+    authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '',
+    projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || '',
+    storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '',
+    messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '',
+    appId: import.meta.env.VITE_FIREBASE_APP_ID || ''
+  })
+  return `/firebase-messaging-sw.js?${params.toString()}`
+}
+
 export function registerServiceWorker() {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) {
     return Promise.resolve(null)
   }
   if (!swRegistrationPromise) {
     swRegistrationPromise = navigator.serviceWorker
-      .register('/firebase-messaging-sw.js', { scope: '/', updateViaCache: 'none' })
+      .register(getServiceWorkerUrl(), { scope: '/', updateViaCache: 'none' })
       .catch((err) => {
         console.warn('Service worker registration failed:', err)
         return null

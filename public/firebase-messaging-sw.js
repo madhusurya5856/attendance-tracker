@@ -2,36 +2,39 @@
 importScripts('https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js')
 importScripts('https://www.gstatic.com/firebasejs/10.8.0/firebase-messaging-compat.js')
 
-// Public Firebase client configuration (safe for client Service Worker; matches project attendance-tracker-66bf1)
-const DEFAULT_FIREBASE_CONFIG = {
-  apiKey: 'AIzaSyAbZIKjprFCF1zWOzlZxHm3kUaJ4KYp-xc',
-  authDomain: 'attendance-tracker-66bf1.firebaseapp.com',
-  projectId: 'attendance-tracker-66bf1',
-  storageBucket: 'attendance-tracker-66bf1.firebasestorage.app',
-  messagingSenderId: '391897843576',
-  appId: '1:391897843576:web:32fb27f04e67628fcaea8d'
+// Read public Firebase client config from registration query string (avoids hardcoding keys in source)
+const swParams = new URLSearchParams(self.location.search)
+const FIREBASE_CONFIG = {
+  apiKey: swParams.get('apiKey') || '',
+  authDomain: swParams.get('authDomain') || '',
+  projectId: swParams.get('projectId') || '',
+  storageBucket: swParams.get('storageBucket') || '',
+  messagingSenderId: swParams.get('messagingSenderId') || '',
+  appId: swParams.get('appId') || ''
 }
 
-if (!firebase.apps.length) {
-  firebase.initializeApp(DEFAULT_FIREBASE_CONFIG)
-}
+if (FIREBASE_CONFIG.apiKey && FIREBASE_CONFIG.projectId) {
+  if (!firebase.apps.length) {
+    firebase.initializeApp(FIREBASE_CONFIG)
+  }
 
-const messaging = firebase.messaging()
+  const messaging = firebase.messaging()
 
-// Handle background FCM push notifications when app/tab is closed
-messaging.onBackgroundMessage((payload) => {
-  const title = payload?.notification?.title || payload?.data?.title || 'Attendance Tracker'
-  const body = payload?.notification?.body || payload?.data?.body || 'You have a new squad update.'
-  const clickUrl = payload?.fcmOptions?.link || payload?.data?.url || '/'
+  // Handle background FCM push notifications when app/tab is closed
+  messaging.onBackgroundMessage((payload) => {
+    const title = payload?.notification?.title || payload?.data?.title || 'Attendance Tracker'
+    const body = payload?.notification?.body || payload?.data?.body || 'You have a new squad update.'
+    const clickUrl = payload?.fcmOptions?.link || payload?.data?.url || '/'
 
-  self.registration.showNotification(title, {
-    body,
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
-    tag: payload?.data?.tag || 'attendance-push',
-    data: { url: clickUrl }
+    self.registration.showNotification(title, {
+      body,
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      tag: payload?.data?.tag || 'attendance-push',
+      data: { url: clickUrl }
+    })
   })
-})
+}
 
 // PWA lifecycle: activate immediately
 self.addEventListener('install', () => {
