@@ -9,14 +9,14 @@ import { Modal } from '../components/ui/Modal'
 import { Badge, StatusBadge } from '../components/ui/Badge'
 import { ProgressRing } from '../components/ui/ProgressRing'
 import { Skeleton } from '../components/ui/LoadingScreen'
-import { Calendar, Trash2, RotateCcw, ChevronLeft, ChevronRight, CheckCircle, XCircle, Coffee, Clock, Plus, BookOpen, Bell, Check } from 'lucide-react'
+import { Calendar, Trash2, RotateCcw, ChevronLeft, ChevronRight, CheckCircle, XCircle, Coffee, Clock, Plus, BookOpen, Bell, Check, Pencil } from 'lucide-react'
 import { cn, formatDate, getMonthDates, parseLocalDate, toLocalDateString } from '../lib/utils'
 import { getDateMetadata } from '../lib/attendance'
 
 const EXAM_TYPES = ['I Mid', 'II Mid', 'Practicals', 'Sem End Exams']
 
 export function HistoryPage() {
-  const { isAdmin } = useAuth()
+  const { user, isAdmin } = useAuth()
   const {
     semesterHistory,
     dailyRecords,
@@ -28,6 +28,7 @@ export function HistoryPage() {
     resetSemester,
     deleteArchivedSemester,
     addCalendarEvent,
+    updateCalendarEvent,
     deleteCalendarEvent,
     logDailyAttendance,
     toggleReminderComplete,
@@ -41,17 +42,58 @@ export function HistoryPage() {
   const [selectedCalDate, setSelectedCalDate] = useState(null)
   const [showArchiveModal, setShowArchiveModal] = useState(false)
   const [showEventModal, setShowEventModal] = useState(false)
+  const [editingEvent, setEditingEvent] = useState(null)
   const [archiveName, setArchiveName] = useState('')
   const [archiving, setArchiving] = useState(false)
   const [deleteConfirmId, setDeleteConfirmId] = useState(null)
 
   const [eventForm, setEventForm] = useState({
     date: toLocalDateString(new Date()),
-    type: 'exam', // 'extra_working' | 'holiday' | 'exam'
+    type: 'exam', // 'extra_working' | 'holiday' | 'exam' | 'notice'
     title: '',
     subject: '',
     examType: 'I Mid'
   })
+
+  const canManageEvent = (ev) => {
+    if (isAdmin) return true
+    if (!user || !ev) return false
+    if (ev.type === 'holiday' || ev._source === 'legacy') return false
+    if (ev.createdByUid && ev.createdByUid === user.uid) return true
+    if (ev.createdBy && user.email && ev.createdBy.toLowerCase() === user.email.toLowerCase()) return true
+    return false
+  }
+
+  const getPosterLabel = (item) => {
+    return item?.createdByName || item?.createdBy?.split('@')[0] || 'Admin'
+  }
+
+  const openNewEventModal = (defaultDate = null) => {
+    setEditingEvent(null)
+    setEventForm({
+      date: defaultDate || toLocalDateString(new Date()),
+      type: 'exam',
+      title: '',
+      subject: '',
+      examType: 'I Mid'
+    })
+    setShowEventModal(true)
+  }
+
+  const openEditEventModal = (ev) => {
+    setEditingEvent(ev)
+    const strippedTitle = ev.type === 'exam' && ev.subject
+      ? ev.subject
+      : (ev.title || '')
+    setEventForm({
+      date: ev.date || toLocalDateString(new Date()),
+      type: ev.type || 'exam',
+      title: strippedTitle,
+      subject: ev.subject || '',
+      examType: ev.examType || 'I Mid'
+    })
+    setShowEventModal(true)
+  }
 
   const overallStats = getOverallStats()
   const currentPercentage = overallStats.percentage
@@ -144,21 +186,26 @@ export function HistoryPage() {
 
     const title = eventForm.type === 'exam'
       ? `${eventForm.examType}: ${eventForm.subject.trim() || eventForm.title.trim()}`
-      : eventForm.title.trim() || (eventForm.type === 'extra_working' ? 'Special Class' : 'Declared Holiday')
+      : eventForm.title.trim() || (eventForm.type === 'extra_working' ? 'Special Class' : eventForm.type === 'notice' ? 'Notice' : 'Declared Holiday')
 
-    setArchiving(true)
-    const res = await addCalendarEvent({
+    const payload = {
       date: eventForm.date,
       type: eventForm.type,
       title,
-      subject: eventForm.subject.trim(),
+      subject: eventForm.type === 'exam' ? eventForm.subject.trim() : '',
       examType: eventForm.type === 'exam' ? eventForm.examType : ''
-    })
+    }
+
+    setArchiving(true)
+    const res = editingEvent
+      ? await updateCalendarEvent(editingEvent.id, payload, editingEvent._source || 'collection')
+      : await addCalendarEvent(payload)
     setArchiving(false)
 
     if (res.success) {
-      toastSuccess('Shared calendar updated for all members!')
+      toastSuccess(editingEvent ? 'Calendar event updated!' : 'Shared calendar updated for all members!')
       setShowEventModal(false)
+      setEditingEvent(null)
       setEventForm({
         date: toLocalDateString(new Date()),
         type: 'exam',
@@ -171,8 +218,8 @@ export function HistoryPage() {
     }
   }
 
-  const handleDeleteSharedEvent = async (eventId) => {
-    const res = await deleteCalendarEvent(eventId)
+  const handleDeleteSharedEvent = async (ev) => {
+    const res = await deleteCalendarEvent(ev.id, ev._source || 'collection')
     if (res.success) {
       toastSuccess('Calendar event removed')
     } else {
@@ -196,8 +243,10 @@ export function HistoryPage() {
       rawStatus: record?.status || null,
       session: record?.session || null,
       holiday: meta.effectiveHolidayName,
+      declaredHoliday: meta.declaredHoliday,
       extraWorking: meta.extraWorking,
       exams: meta.exams,
+      notices: meta.notices || [],
       reminders: dayReminders
     }
   }
@@ -227,8 +276,8 @@ export function HistoryPage() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {isAdmin && (
-            <Button onClick={() => setShowEventModal(true)} leftIcon={<Plus className="w-4 h-4" />}>
+          {user && (
+            <Button onClick={() => openNewEventModal()} leftIcon={<Plus className="w-4 h-4" />}>
               Add Event / Exam
             </Button>
           )}
@@ -332,10 +381,10 @@ export function HistoryPage() {
               ))}
 
               {monthDates.map(date => {
-                const { status, holiday, extraWorking, exams, reminders: dayReminders } = getDayInfo(date)
+                const { status, holiday, extraWorking, exams, notices, reminders: dayReminders } = getDayInfo(date)
                 const isToday = toLocalDateString(new Date()) === date
                 const isSelected = selectedCalDate === date
-                const hasAmberEvent = Boolean(extraWorking || dayReminders.length > 0)
+                const hasAmberEvent = Boolean(extraWorking || notices.length > 0 || dayReminders.length > 0)
                 const hasPurpleExam = exams.length > 0
 
                 return (
@@ -471,28 +520,119 @@ export function HistoryPage() {
                         <p className="font-semibold text-sm text-blue-900 dark:text-blue-100 mt-0.5">
                           {holidayDisplayTitle}
                         </p>
+                        {info.declaredHoliday && (
+                          <p className="text-[11px] text-blue-700/80 dark:text-blue-300/80 mt-1">
+                            Posted by {getPosterLabel(info.declaredHoliday)}
+                          </p>
+                        )}
                       </div>
                     )}
 
                     {info.extraWorking && (
-                      <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">
-                        <p className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
-                          Extra Working Class
-                        </p>
-                        <p className="font-semibold text-sm text-amber-900 dark:text-amber-100 mt-0.5">
-                          Extra Class: {info.extraWorking.title || 'Special Class'}
-                        </p>
+                      <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                            Extra Working Class
+                          </p>
+                          <p className="font-semibold text-sm text-amber-900 dark:text-amber-100 mt-0.5">
+                            Extra Class: {info.extraWorking.title || 'Special Class'}
+                          </p>
+                          <p className="text-[11px] text-amber-700/80 dark:text-amber-300/80 mt-1">
+                            Posted by {getPosterLabel(info.extraWorking)}
+                          </p>
+                        </div>
+                        {canManageEvent(info.extraWorking) && (
+                          <div className="flex items-center gap-1 flex-shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openEditEventModal(info.extraWorking)}
+                              className="p-1.5 rounded-lg text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+                              aria-label="Edit extra class"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSharedEvent(info.extraWorking)}
+                              className="p-1.5 rounded-lg text-danger-500 hover:bg-danger-50 dark:hover:bg-danger-900/30"
+                              aria-label="Delete extra class"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
 
                     {info.exams.map(ex => (
-                      <div key={ex.id} className="p-3.5 rounded-xl bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800">
-                        <p className="text-xs font-semibold uppercase tracking-wide text-purple-700 dark:text-purple-300">
-                          Scheduled Exam
-                        </p>
-                        <p className="font-semibold text-sm text-purple-900 dark:text-purple-100 mt-0.5">
-                          {ex.examType ? `${ex.examType} Exam: ` : ''}{ex.subject || ex.title}
-                        </p>
+                      <div key={ex.id} className="p-3.5 rounded-xl bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-purple-700 dark:text-purple-300">
+                            Scheduled Exam
+                          </p>
+                          <p className="font-semibold text-sm text-purple-900 dark:text-purple-100 mt-0.5">
+                            {ex.examType ? `${ex.examType} Exam: ` : ''}{ex.subject || ex.title}
+                          </p>
+                          <p className="text-[11px] text-purple-700/80 dark:text-purple-300/80 mt-1">
+                            Posted by {getPosterLabel(ex)}
+                          </p>
+                        </div>
+                        {canManageEvent(ex) && (
+                          <div className="flex items-center gap-1 flex-shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openEditEventModal(ex)}
+                              className="p-1.5 rounded-lg text-purple-700 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/40"
+                              aria-label="Edit exam"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSharedEvent(ex)}
+                              className="p-1.5 rounded-lg text-danger-500 hover:bg-danger-50 dark:hover:bg-danger-900/30"
+                              aria-label="Delete exam"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+
+                    {info.notices.map(notice => (
+                      <div key={notice.id} className="p-3.5 rounded-xl bg-dark-50 dark:bg-dark-800 border border-dark-200 dark:border-dark-700 flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-dark-600 dark:text-dark-300">
+                            Notice
+                          </p>
+                          <p className="font-semibold text-sm text-dark-900 dark:text-dark-100 mt-0.5">
+                            {notice.title}
+                          </p>
+                          <p className="text-[11px] text-dark-500 dark:text-dark-400 mt-1">
+                            Posted by {getPosterLabel(notice)}
+                          </p>
+                        </div>
+                        {canManageEvent(notice) && (
+                          <div className="flex items-center gap-1 flex-shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openEditEventModal(notice)}
+                              className="p-1.5 rounded-lg text-dark-600 dark:text-dark-300 hover:bg-dark-200 dark:hover:bg-dark-700"
+                              aria-label="Edit notice"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteSharedEvent(notice)}
+                              className="p-1.5 rounded-lg text-danger-500 hover:bg-danger-50 dark:hover:bg-danger-900/30"
+                              aria-label="Delete notice"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -524,6 +664,9 @@ export function HistoryPage() {
                               {rem.description && (
                                 <p className="text-xs text-dark-600 dark:text-dark-400">{rem.description}</p>
                               )}
+                              <p className="text-[11px] text-dark-500 dark:text-dark-400 mt-1">
+                                Posted by {getPosterLabel(rem)}
+                              </p>
                             </div>
                             <Button
                               size="sm"
@@ -647,8 +790,8 @@ export function HistoryPage() {
                   Shared Exam Schedule & Calendar Overrides
                 </h3>
               </div>
-              {isAdmin && (
-                <Button size="sm" variant="outline" onClick={() => setShowEventModal(true)} leftIcon={<Plus className="w-4 h-4" />}>
+              {user && (
+                <Button size="sm" variant="outline" onClick={() => openNewEventModal()} leftIcon={<Plus className="w-4 h-4" />}>
                   Add
                 </Button>
               )}
@@ -656,7 +799,7 @@ export function HistoryPage() {
 
             {sortedEvents.length === 0 ? (
               <div className="p-6 text-center text-sm text-dark-500 dark:text-dark-400">
-                No exams, extra working days, or declared holidays added yet.
+                No exams, extra working days, notices, or declared holidays added yet.
               </div>
             ) : (
               <div className="divide-y divide-dark-100 dark:divide-dark-800">
@@ -664,9 +807,23 @@ export function HistoryPage() {
                   <div key={ev.id} className="p-3 sm:p-4 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-3 min-w-0">
                       <Badge
-                        variant={ev.type === 'exam' ? 'warning' : ev.type === 'extra_working' ? 'success' : 'info'}
+                        variant={
+                          ev.type === 'exam'
+                            ? 'warning'
+                            : ev.type === 'extra_working'
+                            ? 'success'
+                            : ev.type === 'notice'
+                            ? 'default'
+                            : 'info'
+                        }
                       >
-                        {ev.type === 'exam' ? (ev.examType || 'Exam') : ev.type === 'extra_working' ? 'Extra Working Day' : 'Holiday'}
+                        {ev.type === 'exam'
+                          ? (ev.examType || 'Exam')
+                          : ev.type === 'extra_working'
+                          ? 'Extra Working Day'
+                          : ev.type === 'notice'
+                          ? 'Notice'
+                          : 'Holiday'}
                       </Badge>
                       <div className="min-w-0">
                         <p className="font-medium text-sm text-dark-900 dark:text-dark-100 truncate">
@@ -674,19 +831,33 @@ export function HistoryPage() {
                         </p>
                         <p className="text-xs text-dark-500 dark:text-dark-400">
                           {formatDate(ev.date, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })}
+                          {' • '}
+                          Posted by {getPosterLabel(ev)}
                         </p>
                       </div>
                     </div>
 
-                    {isAdmin && (
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSharedEvent(ev.id)}
-                        className="p-2 rounded-xl text-danger-500 hover:bg-danger-50 dark:hover:bg-danger-900/20"
-                        aria-label="Delete event"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                    {canManageEvent(ev) && (
+                      <div className="flex items-center gap-1 flex-shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditEventModal(ev)}
+                          className="p-2 rounded-xl text-dark-400 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20"
+                          aria-label="Edit event"
+                          title="Edit event"
+                        >
+                          <Pencil className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSharedEvent(ev)}
+                          className="p-2 rounded-xl text-danger-500 hover:bg-danger-50 dark:hover:bg-danger-900/20"
+                          aria-label="Delete event"
+                          title="Delete event"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -723,12 +894,15 @@ export function HistoryPage() {
         </div>
       )}
 
-      {/* Admin Add Shared Calendar Event / Exam Modal */}
-      {isAdmin && (
+      {/* Add / Edit Shared Calendar Event / Exam Modal (Members: Exam, Extra Class, Notice; Admin: also Holiday) */}
+      {user && (
         <Modal
           isOpen={showEventModal}
-          onClose={() => setShowEventModal(false)}
-          title="Add Calendar Event / Exam"
+          onClose={() => {
+            setShowEventModal(false)
+            setEditingEvent(null)
+          }}
+          title={editingEvent ? 'Edit Calendar Event / Exam' : 'Add Calendar Event / Exam'}
         >
           <form onSubmit={handleAddSharedEvent} className="space-y-4">
             <Input
@@ -739,7 +913,8 @@ export function HistoryPage() {
               options={[
                 { value: 'exam', label: 'Exam Schedule (I Mid, II Mid, Practicals, Sem End)' },
                 { value: 'extra_working', label: 'Extra Working Day / Special Class (+1 Sem Day)' },
-                { value: 'holiday', label: 'Declared Holiday (Excluded from Working Days)' }
+                { value: 'notice', label: 'Notice / Announcement' },
+                ...(isAdmin ? [{ value: 'holiday', label: 'Declared Holiday (Admin Only — Excluded from Working Days)' }] : [])
               ]}
             />
 
@@ -771,13 +946,30 @@ export function HistoryPage() {
                 label="Title / Reason"
                 value={eventForm.title}
                 onChange={(e) => setEventForm(prev => ({ ...prev, title: e.target.value }))}
-                placeholder={eventForm.type === 'extra_working' ? 'e.g., Saturday Extra Lab' : 'e.g., Rain Holiday'}
+                placeholder={
+                  eventForm.type === 'extra_working'
+                    ? 'e.g., Saturday Extra Lab'
+                    : eventForm.type === 'notice'
+                    ? 'e.g., Lab record submission'
+                    : 'e.g., Rain Holiday'
+                }
               />
             )}
 
             <div className="flex justify-end gap-2 pt-2">
-              <Button type="button" variant="ghost" onClick={() => setShowEventModal(false)}>Cancel</Button>
-              <Button type="submit" loading={archiving}>Save to All Calendars</Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  setShowEventModal(false)
+                  setEditingEvent(null)
+                }}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" loading={archiving}>
+                {editingEvent ? 'Save Changes' : 'Save to All Calendars'}
+              </Button>
             </div>
           </form>
         </Modal>

@@ -91,6 +91,7 @@ export function getDateMetadata(dateStr, sharedEvents = []) {
   const extraWorking = dayEvents.find(e => e.type === 'extra_working') || null
   const declaredHoliday = dayEvents.find(e => e.type === 'holiday') || null
   const exams = dayEvents.filter(e => e.type === 'exam')
+  const notices = dayEvents.filter(e => e.type === 'notice')
 
   // Extra working day overrides pre-marked Sunday/2nd Sat; declared holiday marks date as holiday
   const effectiveHolidayName = declaredHoliday
@@ -104,6 +105,7 @@ export function getDateMetadata(dateStr, sharedEvents = []) {
     extraWorking,
     declaredHoliday,
     exams,
+    notices,
     effectiveHolidayName
   }
 }

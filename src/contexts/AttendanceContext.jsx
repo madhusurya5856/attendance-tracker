@@ -73,6 +73,7 @@ export function AttendanceProvider({ children }) {
   const [subjects, setSubjects] = useState([])
   const [timetable, setTimetable] = useState(DEFAULT_TIMETABLE)
   const [globalSemester, setGlobalSemester] = useState(DEFAULT_GLOBAL_SEMESTER)
+  const [calendarEvents, setCalendarEvents] = useState([])
   const [personalSemester, setPersonalSemester] = useState({ baseWorkingDays: 0, basePresentDays: 0 })
   const [attendanceRecords, setAttendanceRecords] = useState([])
   const [semesterHistory, setSemesterHistory] = useState([])
@@ -83,20 +84,32 @@ export function AttendanceProvider({ children }) {
   const [error, setError] = useState(null)
   const knownReminderIdsRef = useRef(null)
   const knownEventIdsRef = useRef(null)
+  const knownCalEventIdsRef = useRef(null)
   const userProfileRef = useRef(userProfile)
   userProfileRef.current = userProfile
 
-  // Merged semester config (global cap/title/events + personal Quick Sync base offsets)
+  // Merge legacy config/semester.events with member-editable calendarEvents collection
+  const sharedEvents = useMemo(() => {
+    const legacy = (globalSemester.events || []).map(ev => ({
+      ...ev,
+      _source: ev._source || 'legacy'
+    }))
+    const modern = (calendarEvents || []).map(ev => ({
+      ...ev,
+      _source: 'collection'
+    }))
+    return [...legacy, ...modern]
+  }, [globalSemester.events, calendarEvents])
+
+  // Merged semester config (global cap/title + merged events + personal Quick Sync base offsets)
   const semesterConfig = useMemo(() => ({
     ...DEFAULT_SEMESTER_CONFIG,
     semesterName: globalSemester.semesterName || DEFAULT_SEMESTER_CONFIG.semesterName,
     totalDays: Number(globalSemester.totalDays) || 93,
-    events: globalSemester.events || [],
+    events: sharedEvents,
     baseWorkingDays: Number(personalSemester.baseWorkingDays) || 0,
     basePresentDays: Number(personalSemester.basePresentDays) || 0
-  }), [globalSemester, personalSemester])
-
-  const sharedEvents = globalSemester.events || []
+  }), [globalSemester, sharedEvents, personalSemester])
 
   // Daily check-in records (strict day-based: present | absent | holiday)
   const dailyRecords = useMemo(() => {
@@ -142,6 +155,42 @@ export function AttendanceProvider({ children }) {
       },
       (err) => {
         console.error('Error listening to config/semester:', err)
+      }
+    )
+
+    return unsub
+  }, [user])
+
+  // Real-time listener on global calendarEvents collection (member-editable exams, extra classes, notices)
+  useEffect(() => {
+    if (!user) {
+      setCalendarEvents([])
+      knownCalEventIdsRef.current = null
+      return
+    }
+
+    const q = query(collection(db, 'calendarEvents'), orderBy('date', 'asc'))
+    const unsub = onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs.map(d => ({ id: d.id, ...d.data(), _source: 'collection' }))
+        if (knownCalEventIdsRef.current !== null) {
+          for (const ev of list) {
+            if (!knownCalEventIdsRef.current.has(ev.id) && ev.createdByUid !== user.uid && (ev.type === 'extra_working' || ev.type === 'exam' || ev.type === 'notice')) {
+              showLocalNotification({
+                title: ev.type === 'exam' ? `Exam Scheduled: ${ev.subject || ev.title}` : ev.type === 'extra_working' ? `Extra Working Class: ${ev.title || 'Special Class'}` : `Notice: ${ev.title || 'Calendar Notice'}`,
+                body: `Scheduled for ${ev.date}. Tap to view calendar.`,
+                url: '/history',
+                tag: `cal-event-${ev.id}`
+              })
+            }
+          }
+        }
+        knownCalEventIdsRef.current = new Set(list.map(e => e.id))
+        setCalendarEvents(list)
+      },
+      (err) => {
+        console.error('Error listening to calendarEvents:', err)
       }
     )
 
@@ -530,6 +579,57 @@ export function AttendanceProvider({ children }) {
     loadData()
   }, [loadData])
 
+  // Real-time listener on squad members so profile photos, names, and stats sync live to everyone
+  useEffect(() => {
+    if (!userUid || !userGroupId) return
+
+    const unsub = onSnapshot(
+      collection(db, 'groups', userGroupId, 'members'),
+      (snap) => {
+        setGroupMembers(prev => {
+          const prevById = new Map(prev.map(m => [m.uid, m]))
+          const groupName = prev[0]?.groupName || 'Squad'
+          const inviteCode = prev[0]?.inviteCode || ''
+          const ownerId = prev[0]?.ownerId || ''
+
+          return snap.docs.map(d => {
+            const data = d.data()
+            const existing = prevById.get(d.id) || {}
+            return {
+              ...existing,
+              uid: d.id,
+              ...data,
+              stats: data.stats || existing.stats || {
+                attended: 0,
+                conducted: 0,
+                presentDays: 0,
+                workingDays: 0,
+                percentage: 100,
+                streak: 0,
+                longestStreak: 0,
+                leavesLeft: 23,
+                totalSemesterDays: 93,
+                minDaysNeeded: 70
+              },
+              userProfile: {
+                ...(existing.userProfile || {}),
+                ...data
+              },
+              groupName: existing.groupName || groupName,
+              inviteCode: existing.inviteCode || inviteCode,
+              ownerId: existing.ownerId || ownerId
+            }
+          })
+        })
+      },
+      (err) => {
+        console.error('Error listening to squad members:', err)
+      }
+    )
+
+    return unsub
+  }, [userUid, userGroupId])
+
   // Subject management
   const addSubject = async (subjectData) => {
     if (!user) return { success: false, error: 'Not authenticated' }
@@ -685,35 +785,133 @@ export function AttendanceProvider({ children }) {
     }
   }
 
-  // Admin-only: add shared calendar event (extra_working | holiday | exam)
+  // Helper: display name for attribution ("Posted by [Name]")
+  const getCurrentPosterName = useCallback(() => {
+    return (
+      userProfileRef.current?.displayName ||
+      user?.displayName ||
+      user?.email?.split('@')[0] ||
+      'Member'
+    )
+  }, [user])
+
+  // Helper: check if current user owns a reminder/event document
+  const isPostOwner = useCallback((post) => {
+    if (!user || !post) return false
+    if (post.createdByUid && post.createdByUid === user.uid) return true
+    if (post.createdBy && user.email && post.createdBy.toLowerCase() === user.email.toLowerCase()) return true
+    return false
+  }, [user])
+
+  // Add shared calendar event (members: exam | extra_working | notice; Admin: also holiday)
   const addCalendarEvent = async (eventData) => {
-    if (!isAdmin) return { success: false, error: 'Admin access required' }
-    const newEvent = {
-      id: generateId(),
-      date: eventData.date,
-      type: eventData.type, // 'extra_working' | 'holiday' | 'exam'
-      title: eventData.title?.trim() || '',
-      subject: eventData.subject?.trim() || '',
-      examType: eventData.examType || '',
-      createdAt: new Date().toISOString()
+    if (!user) return { success: false, error: 'Not authenticated' }
+    if (eventData.type === 'holiday' && !isAdmin) {
+      return { success: false, error: 'Only Admin can declare official holidays' }
     }
-    const nextEvents = [...(globalSemester.events || []), newEvent]
-    const res = await saveSemesterConfig({ events: nextEvents })
-    if (res.success && (newEvent.type === 'extra_working' || newEvent.type === 'exam')) {
-      sendAdminBroadcastPush({
-        title: newEvent.type === 'exam' ? `Exam Scheduled: ${newEvent.subject || newEvent.title}` : `Extra Class Notice: ${newEvent.title}`,
-        body: `Date: ${newEvent.date} — Check your calendar for details.`,
-        url: '/history'
-      })
+    try {
+      const posterName = getCurrentPosterName()
+      const newEvent = {
+        date: eventData.date,
+        type: eventData.type, // 'extra_working' | 'holiday' | 'exam' | 'notice'
+        title: eventData.title?.trim() || '',
+        subject: eventData.subject?.trim() || '',
+        examType: eventData.examType || '',
+        createdBy: user.email,
+        createdByUid: user.uid,
+        createdByName: posterName,
+        createdAt: serverTimestamp()
+      }
+      const docRef = await addDoc(collection(db, 'calendarEvents'), newEvent)
+      if (isAdmin && (newEvent.type === 'extra_working' || newEvent.type === 'exam')) {
+        sendAdminBroadcastPush({
+          title: newEvent.type === 'exam' ? `Exam Scheduled: ${newEvent.subject || newEvent.title}` : `Extra Class Notice: ${newEvent.title}`,
+          body: `Date: ${newEvent.date} — Check your calendar for details.`,
+          url: '/history'
+        })
+      }
+      return { success: true, id: docRef.id }
+    } catch (err) {
+      return { success: false, error: err.message }
     }
-    return res
   }
 
-  // Admin-only: remove shared calendar event
-  const deleteCalendarEvent = async (eventId) => {
-    if (!isAdmin) return { success: false, error: 'Admin access required' }
-    const nextEvents = (globalSemester.events || []).filter(e => e.id !== eventId)
-    return saveSemesterConfig({ events: nextEvents })
+  // Update shared calendar event using updateDoc (Admin can edit any; members only their own)
+  const updateCalendarEvent = async (eventId, eventData, source = 'collection') => {
+    if (!user) return { success: false, error: 'Not authenticated' }
+    if (eventData.type === 'holiday' && !isAdmin) {
+      return { success: false, error: 'Only Admin can declare or change official holidays' }
+    }
+
+    try {
+      if (source === 'legacy') {
+        if (!isAdmin) return { success: false, error: 'Only Admin can edit legacy calendar events' }
+        const nextEvents = (globalSemester.events || []).map(e =>
+          e.id === eventId
+            ? {
+                ...e,
+                date: eventData.date,
+                type: eventData.type,
+                title: eventData.title?.trim() || '',
+                subject: eventData.subject?.trim() || '',
+                examType: eventData.type === 'exam' ? (eventData.examType || '') : '',
+                updatedAt: new Date().toISOString(),
+                updatedBy: user.email,
+                updatedByName: getCurrentPosterName()
+              }
+            : e
+        )
+        return saveSemesterConfig({ events: nextEvents })
+      }
+
+      const existing = calendarEvents.find(e => e.id === eventId)
+      if (existing && !isAdmin && !isPostOwner(existing)) {
+        return { success: false, error: 'You can only edit your own events' }
+      }
+      if (existing?.type === 'holiday' && !isAdmin) {
+        return { success: false, error: 'Only Admin can edit official holidays' }
+      }
+
+      await updateDoc(doc(db, 'calendarEvents', eventId), {
+        date: eventData.date,
+        type: eventData.type,
+        title: eventData.title?.trim() || '',
+        subject: eventData.subject?.trim() || '',
+        examType: eventData.type === 'exam' ? (eventData.examType || '') : '',
+        updatedAt: serverTimestamp(),
+        updatedBy: user.email,
+        updatedByName: getCurrentPosterName()
+      })
+      return { success: true }
+    } catch (err) {
+      return { success: false, error: err.message }
+    }
+  }
+
+  // Delete shared calendar event (Admin can delete any; members only their own)
+  const deleteCalendarEvent = async (eventId, source = 'collection') => {
+    if (!user) return { success: false, error: 'Not authenticated' }
+
+    try {
+      if (source === 'legacy') {
+        if (!isAdmin) return { success: false, error: 'Only Admin can delete legacy calendar events' }
+        const nextEvents = (globalSemester.events || []).filter(e => e.id !== eventId)
+        return saveSemesterConfig({ events: nextEvents })
+      }
+
+      const existing = calendarEvents.find(e => e.id === eventId)
+      if (existing && !isAdmin && !isPostOwner(existing)) {
+        return { success: false, error: 'You can only delete your own events' }
+      }
+      if (existing?.type === 'holiday' && !isAdmin) {
+        return { success: false, error: 'Only Admin can delete official holidays' }
+      }
+
+      await deleteDoc(doc(db, 'calendarEvents', eventId))
+      return { success: true }
+    } catch (err) {
+      return { success: false, error: err.message }
+    }
   }
 
   // 1-Tap Daily Check-in: 'present' | 'half' | 'absent' | 'holiday' | null (with instant Optimistic UI)
@@ -1025,32 +1223,64 @@ export function AttendanceProvider({ children }) {
     }
   }
 
-  // Admin-only: Post squad reminder / deadline
+  // Post squad reminder / deadline (all authenticated members allowed)
   const addReminder = async ({ title, description, dueDate, priority }) => {
-    if (!user || !isAdmin) return { success: false, error: 'Admin access required' }
+    if (!user) return { success: false, error: 'Not authenticated' }
     try {
+      const posterName = getCurrentPosterName()
       const docRef = await addDoc(collection(db, 'reminders'), {
         title: title.trim(),
         description: description?.trim() || '',
         dueDate,
         priority: priority || 'Notice',
         createdBy: user.email,
+        createdByUid: user.uid,
+        createdByName: posterName,
         createdAt: serverTimestamp()
       })
-      sendAdminBroadcastPush({
-        title: `${priority || 'Notice'}: ${title.trim()}`,
-        body: `Due ${dueDate}${description?.trim() ? ` — ${description.trim()}` : ''}`,
-        url: '/'
-      })
+      if (isAdmin) {
+        sendAdminBroadcastPush({
+          title: `${priority || 'Notice'}: ${title.trim()}`,
+          body: `Due ${dueDate}${description?.trim() ? ` — ${description.trim()}` : ''}`,
+          url: '/'
+        })
+      }
       return { success: true, id: docRef.id }
     } catch (err) {
       return { success: false, error: err.message }
     }
   }
 
-  // Admin-only: Delete squad reminder
+  // Edit existing squad reminder using updateDoc (Admin can edit any; members only their own)
+  const updateReminder = async (reminderId, { title, description, dueDate, priority }) => {
+    if (!user) return { success: false, error: 'Not authenticated' }
+    const existing = reminders.find(r => r.id === reminderId)
+    if (existing && !isAdmin && !isPostOwner(existing)) {
+      return { success: false, error: 'You can only edit your own reminders' }
+    }
+    try {
+      await updateDoc(doc(db, 'reminders', reminderId), {
+        title: title.trim(),
+        description: description?.trim() || '',
+        dueDate,
+        priority: priority || 'Notice',
+        updatedAt: serverTimestamp(),
+        updatedBy: user.email,
+        updatedByName: getCurrentPosterName()
+      })
+      return { success: true }
+    } catch (err) {
+      return { success: false, error: err.message }
+    }
+  }
+
+  // Delete squad reminder (Admin can delete any; members only their own)
   const deleteReminder = async (reminderId) => {
-    if (!user || !isAdmin) return { success: false, error: 'Admin access required' }
+    if (!user) return { success: false, error: 'Not authenticated' }
+    const existing = reminders.find(r => r.id === reminderId)
+    if (existing && !isAdmin && !isPostOwner(existing)) {
+      return { success: false, error: 'You can only delete your own reminders' }
+    }
     try {
       await deleteDoc(doc(db, 'reminders', reminderId))
       return { success: true }
@@ -1340,6 +1570,7 @@ export function AttendanceProvider({ children }) {
     saveTimetable,
     saveSemesterConfig,
     addCalendarEvent,
+    updateCalendarEvent,
     deleteCalendarEvent,
     logDailyAttendance,
     removeGroupMember,
@@ -1349,6 +1580,7 @@ export function AttendanceProvider({ children }) {
     resetSemester,
     deleteArchivedSemester,
     addReminder,
+    updateReminder,
     deleteReminder,
     toggleReminderComplete,
     enablePushNotifications,

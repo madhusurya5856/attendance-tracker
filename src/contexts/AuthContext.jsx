@@ -61,6 +61,22 @@ export function AuthProvider({ children }) {
         } catch {
           // Ignore storage quota errors
         }
+        // Keep squad member doc photo/name in sync if user belongs to a group
+        if (nextProfile.groupId) {
+          const memberSync = {}
+          if (nextProfile.displayName) memberSync.displayName = nextProfile.displayName
+          if (nextProfile.photoURL) memberSync.photoURL = nextProfile.photoURL
+          else if (currentUser.photoURL) memberSync.photoURL = currentUser.photoURL
+          if (Object.keys(memberSync).length > 0) {
+            setDoc(
+              doc(db, 'groups', nextProfile.groupId, 'members', currentUser.uid),
+              { ...memberSync, updatedAt: serverTimestamp() },
+              { merge: true }
+            ).catch((err) => {
+              console.error('Error syncing profile photo to squad member doc:', err)
+            })
+          }
+        }
       } else {
         // Create default profile for new user
         const defaultProfile = {
@@ -214,7 +230,7 @@ export function AuthProvider({ children }) {
 
     try {
       setError(null)
-      const { db, doc, setDoc, updateDoc, serverTimestamp } = await loadFirestore()
+      const { db, doc, getDoc, setDoc, updateDoc, serverTimestamp } = await loadFirestore()
       const userRef = doc(db, 'users', user.uid)
       const updateData = {
         ...data,
@@ -231,7 +247,13 @@ export function AuthProvider({ children }) {
         return merged
       })
 
-      const targetGroupId = data.groupId !== undefined ? data.groupId : userProfile?.groupId
+      let targetGroupId = data.groupId !== undefined ? data.groupId : userProfile?.groupId
+      if (!targetGroupId) {
+        const freshSnap = await getDoc(userRef).catch(() => null)
+        if (freshSnap?.exists()) {
+          targetGroupId = freshSnap.data()?.groupId || null
+        }
+      }
       if (targetGroupId) {
         const memberSync = {}
         if (data.displayName !== undefined) memberSync.displayName = data.displayName
@@ -244,7 +266,9 @@ export function AuthProvider({ children }) {
             doc(db, 'groups', targetGroupId, 'members', user.uid),
             { ...memberSync, updatedAt: serverTimestamp() },
             { merge: true }
-          ).catch(() => {})
+          ).catch((err) => {
+            console.error('Error syncing updated profile to squad member doc:', err)
+          })
         }
       }
 

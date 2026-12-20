@@ -8,7 +8,7 @@ import { Input } from '../ui/Input'
 import { Badge } from '../ui/Badge'
 import { parseLocalDate, toLocalDateString, formatDate } from '../../lib/utils'
 import { cn } from '../../lib/utils'
-import { X, Bell, AlertTriangle, Clock, CheckCircle2, Plus, Trash2, Calendar } from 'lucide-react'
+import { X, Bell, AlertTriangle, Clock, CheckCircle2, Plus, Trash2, Calendar, Pencil } from 'lucide-react'
 
 const PRIORITY_VARIANTS = {
   Exam: 'danger',
@@ -31,18 +31,20 @@ function getCountdownInfo(dueDateStr) {
 
 export function RemindersDrawer({ isOpen, onClose }) {
   const navigate = useNavigate()
-  const { isAdmin } = useAuth()
+  const { user, isAdmin } = useAuth()
   const {
     reminders,
     completedReminderIds,
     smartAlerts,
     addReminder,
+    updateReminder,
     deleteReminder,
     toggleReminderComplete
   } = useAttendance()
   const { success: toastSuccess, error: toastError } = useToast()
 
   const [showAddForm, setShowAddForm] = useState(false)
+  const [editingId, setEditingId] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [form, setForm] = useState({
     title: '',
@@ -53,6 +55,31 @@ export function RemindersDrawer({ isOpen, onClose }) {
 
   if (!isOpen) return null
 
+  const canManageReminder = (item) => {
+    if (isAdmin) return true
+    if (!user || !item) return false
+    if (item.createdByUid && item.createdByUid === user.uid) return true
+    if (item.createdBy && user.email && item.createdBy.toLowerCase() === user.email.toLowerCase()) return true
+    return false
+  }
+
+  const resetForm = () => {
+    setForm({ title: '', description: '', dueDate: toLocalDateString(new Date()), priority: 'Exam' })
+    setEditingId(null)
+    setShowAddForm(false)
+  }
+
+  const handleEditReminder = (item) => {
+    setEditingId(item.id)
+    setForm({
+      title: item.title || '',
+      description: item.description || '',
+      dueDate: item.dueDate || toLocalDateString(new Date()),
+      priority: item.priority || 'Notice'
+    })
+    setShowAddForm(true)
+  }
+
   const handlePostReminder = async (e) => {
     e.preventDefault()
     if (!form.title.trim() || !form.dueDate) {
@@ -60,12 +87,13 @@ export function RemindersDrawer({ isOpen, onClose }) {
       return
     }
     setSubmitting(true)
-    const res = await addReminder(form)
+    const res = editingId
+      ? await updateReminder(editingId, form)
+      : await addReminder(form)
     setSubmitting(false)
     if (res.success) {
-      toastSuccess('Squad reminder posted!')
-      setForm({ title: '', description: '', dueDate: toLocalDateString(new Date()), priority: 'Exam' })
-      setShowAddForm(false)
+      toastSuccess(editingId ? 'Reminder updated!' : 'Squad reminder posted!')
+      resetForm()
     } else {
       toastError(res.error)
     }
@@ -75,6 +103,7 @@ export function RemindersDrawer({ isOpen, onClose }) {
     const res = await deleteReminder(id)
     if (res.success) {
       toastSuccess('Reminder deleted')
+      if (editingId === id) resetForm()
     } else {
       toastError(res.error)
     }
@@ -156,14 +185,18 @@ export function RemindersDrawer({ isOpen, onClose }) {
             </div>
           )}
 
-          {/* Admin Post Reminder Button & Form */}
-          {isAdmin && (
+          {/* Post / Edit Reminder Button & Form (All Authenticated Members) */}
+          {user && (
             <div className="space-y-3">
               {!showAddForm ? (
                 <Button
                   fullWidth
                   variant="outline"
-                  onClick={() => setShowAddForm(true)}
+                  onClick={() => {
+                    setEditingId(null)
+                    setForm({ title: '', description: '', dueDate: toLocalDateString(new Date()), priority: 'Exam' })
+                    setShowAddForm(true)
+                  }}
                   leftIcon={<Plus className="w-4 h-4" />}
                 >
                   Post Squad Reminder / Deadline
@@ -171,10 +204,12 @@ export function RemindersDrawer({ isOpen, onClose }) {
               ) : (
                 <form onSubmit={handlePostReminder} className="p-4 rounded-2xl bg-dark-50 dark:bg-dark-800 border border-dark-200 dark:border-dark-700 space-y-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-dark-900 dark:text-dark-100">New Squad Reminder</span>
+                    <span className="text-sm font-semibold text-dark-900 dark:text-dark-100">
+                      {editingId ? 'Edit Squad Reminder' : 'New Squad Reminder'}
+                    </span>
                     <button
                       type="button"
-                      onClick={() => setShowAddForm(false)}
+                      onClick={resetForm}
                       className="text-xs text-dark-500 hover:text-dark-700 dark:hover:text-dark-300"
                     >
                       Cancel
@@ -217,7 +252,7 @@ export function RemindersDrawer({ isOpen, onClose }) {
                   />
 
                   <Button type="submit" fullWidth loading={submitting}>
-                    Post to All Squad Members
+                    {editingId ? 'Save Changes' : 'Post to All Squad Members'}
                   </Button>
                 </form>
               )}
@@ -237,7 +272,7 @@ export function RemindersDrawer({ isOpen, onClose }) {
                 <Clock className="w-8 h-8 text-dark-300 dark:text-dark-600 mx-auto mb-2" />
                 <p className="text-sm font-medium text-dark-700 dark:text-dark-300">No reminders posted yet</p>
                 <p className="text-xs text-dark-500 dark:text-dark-400 mt-1">
-                  Exam dates, lab deadlines & fee alerts posted by Admin appear here.
+                  Exam dates, lab deadlines & fee alerts posted by squad members appear here.
                 </p>
               </div>
             ) : (
@@ -245,6 +280,8 @@ export function RemindersDrawer({ isOpen, onClose }) {
                 const isDone = completedReminderIds.includes(item.id)
                 const countdown = getCountdownInfo(item.dueDate)
                 const priorityVariant = PRIORITY_VARIANTS[item.priority] || 'default'
+                const canModify = canManageReminder(item)
+                const posterName = item.createdByName || item.createdBy?.split('@')[0] || 'Admin'
 
                 return (
                   <div
@@ -283,15 +320,27 @@ export function RemindersDrawer({ isOpen, onClose }) {
                             {isDone && <Badge variant="success" className="text-[11px]">Completed</Badge>}
                           </div>
 
-                          {isAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteReminder(item.id)}
-                              className="p-1 rounded-lg text-danger-400 hover:text-danger-600 hover:bg-danger-50 dark:hover:bg-danger-900/20"
-                              aria-label="Delete reminder"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                          {canModify && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleEditReminder(item)}
+                                className="p-1 rounded-lg text-dark-400 hover:text-primary-600 dark:hover:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20"
+                                aria-label="Edit reminder"
+                                title="Edit reminder"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteReminder(item.id)}
+                                className="p-1 rounded-lg text-danger-400 hover:text-danger-600 hover:bg-danger-50 dark:hover:bg-danger-900/20"
+                                aria-label="Delete reminder"
+                                title="Delete reminder"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           )}
                         </div>
 
@@ -308,10 +357,15 @@ export function RemindersDrawer({ isOpen, onClose }) {
                           </p>
                         )}
 
-                        <p className="text-[11px] text-dark-400 dark:text-dark-500 mt-1.5 flex items-center gap-1">
-                          <Calendar className="w-3 h-3" />
-                          Due: {formatDate(item.dueDate, { weekday: 'short', day: 'numeric', month: 'short' })}
-                        </p>
+                        <div className="flex items-center justify-between gap-2 flex-wrap mt-1.5">
+                          <p className="text-[11px] text-dark-400 dark:text-dark-500 flex items-center gap-1">
+                            <Calendar className="w-3 h-3" />
+                            Due: {formatDate(item.dueDate, { weekday: 'short', day: 'numeric', month: 'short' })}
+                          </p>
+                          <p className="text-[11px] text-dark-400 dark:text-dark-500">
+                            Posted by {posterName}
+                          </p>
+                        </div>
                       </div>
                     </div>
                   </div>

@@ -18,6 +18,46 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    // Helper: check if authenticated user's email matches a field (null-safe, case-insensitive)
+    function hasMatchingEmail(email) {
+      return isAuthenticated() &&
+        request.auth.token.email != null &&
+        email is string &&
+        email.size() <= 254 &&
+        email.lower() == request.auth.token.email.lower();
+    }
+
+    // Helper: check if authenticated user created a shared document
+    function isCreator(data) {
+      return isAuthenticated() && (
+        ('createdByUid' in data && data.createdByUid == request.auth.uid) ||
+        ('createdBy' in data && hasMatchingEmail(data.createdBy))
+      );
+    }
+
+    // Helper: validate creator attribution fields on member-created documents
+    function hasValidCreatorAttribution(data) {
+      return 'createdByUid' in data &&
+        data.createdByUid == request.auth.uid &&
+        'createdBy' in data &&
+        hasMatchingEmail(data.createdBy) &&
+        'createdByName' in data &&
+        data.createdByName is string &&
+        data.createdByName.size() <= 120;
+    }
+
+    // Helper: ensure creator attribution fields remain unchanged on update
+    function creatorFieldsUnchanged() {
+      return (
+        ('createdByUid' in resource.data
+          ? ('createdByUid' in request.resource.data && request.resource.data.createdByUid == resource.data.createdByUid)
+          : !('createdByUid' in request.resource.data)) &&
+        ('createdBy' in resource.data
+          ? ('createdBy' in request.resource.data && request.resource.data.createdBy == resource.data.createdBy)
+          : !('createdBy' in request.resource.data))
+      );
+    }
+
     // Helper: check if user is a member of a group
     function isGroupMember(groupId) {
       return isAuthenticated() && (
@@ -32,10 +72,49 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Squad reminders & deadlines (Admin-write only)
+    // Squad reminders & deadlines (Admin or creator write)
     match /reminders/{reminderId} {
       allow read: if isAuthenticated();
-      allow create, update, delete: if isAdmin();
+      allow create: if isAuthenticated() && (
+        isAdmin() ||
+        hasValidCreatorAttribution(request.resource.data)
+      );
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        (isCreator(resource.data) && creatorFieldsUnchanged())
+      );
+      allow delete: if isAuthenticated() && (
+        isAdmin() ||
+        isCreator(resource.data)
+      );
+    }
+
+    // Shared member-editable calendar events (global config/semester stays Admin-locked)
+    match /calendarEvents/{eventId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && (
+        isAdmin() ||
+        (
+          request.resource.data.type in ['exam', 'extra_working', 'notice'] &&
+          hasValidCreatorAttribution(request.resource.data)
+        )
+      );
+      allow update: if isAuthenticated() && (
+        isAdmin() ||
+        (
+          isCreator(resource.data) &&
+          resource.data.type != 'holiday' &&
+          request.resource.data.type in ['exam', 'extra_working', 'notice'] &&
+          creatorFieldsUnchanged()
+        )
+      );
+      allow delete: if isAuthenticated() && (
+        isAdmin() ||
+        (
+          resource.data.type != 'holiday' &&
+          isCreator(resource.data)
+        )
+      );
     }
 
     // User profiles & attendance data (owner or Admin for friend attendance marking)
