@@ -204,7 +204,7 @@ export function AdminFriendAttendancePanel() {
                           type="button"
                           disabled={!!busyUid}
                           onClick={() => setConfirmClearMember(member)}
-                          className="text-[11px] font-medium text-danger-600 dark:text-danger-400 hover:underline px-1"
+                          className="ml-1 inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-dark-100 hover:bg-dark-200 text-danger-600 dark:bg-dark-800 dark:hover:bg-dark-700 dark:text-danger-400 border border-dark-200 dark:border-dark-700 transition-colors disabled:opacity-50"
                         >
                           Clear
                         </button>

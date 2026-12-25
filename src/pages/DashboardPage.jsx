@@ -470,7 +470,13 @@ ${safeMsg}
               Card
             </Button>
             {isAdmin && (
-              <Button variant="ghost" size="sm" onClick={() => setShowResetModal(true)} leftIcon={<RotateCcw className="w-4 h-4" />}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowResetModal(true)}
+                leftIcon={<RotateCcw className="w-4 h-4" />}
+                className="text-danger-600 dark:text-danger-400 hover:bg-danger-50 dark:hover:bg-danger-900/20 hover:text-danger-700 dark:hover:text-danger-300 border border-danger-200/80 dark:border-danger-800/50"
+              >
                 Reset Sem
               </Button>
             )}
@@ -543,7 +549,11 @@ ${safeMsg}
             </div>
           }
           subtitle={`Longest: ${stats.longestStreak} days`}
-          badge={<StreakBadge streak={stats.streak} />}
+          badge={
+            stats.streak > 0
+              ? <StreakBadge streak={stats.streak} />
+              : <Badge variant="default">0 Day Streak</Badge>
+          }
         />
       </div>
 
@@ -661,9 +671,8 @@ ${safeMsg}
                 leftIcon={<Clock className="w-5 h-5" />}
                 className={cn(
                   'justify-center text-sm sm:text-base',
-                  (selectedStatus === 'half' || selectedStatus === 'half_day')
-                    ? 'bg-amber-400 text-dark-950 font-semibold border-amber-500 hover:bg-amber-500 dark:bg-amber-400 dark:text-dark-950 dark:border-amber-400 dark:hover:bg-amber-300'
-                    : 'border-amber-500/70 text-amber-800 dark:text-amber-300 hover:bg-amber-50 dark:hover:bg-amber-900/20'
+                  (selectedStatus === 'half' || selectedStatus === 'half_day') &&
+                    'bg-amber-400 text-dark-950 font-semibold border-amber-500 hover:bg-amber-500 dark:bg-amber-400 dark:text-dark-950 dark:border-amber-400 dark:hover:bg-amber-300'
                 )}
               >
                 Half Day (+0.5)
@@ -1139,17 +1148,17 @@ ${safeMsg}
 
 function StatCard({ title, value, icon, subtitle, badge }) {
   return (
-    <Card className="p-4 relative overflow-hidden">
-      <div className="flex items-start justify-between">
-        <div>
+    <Card className="p-4 relative overflow-hidden h-full flex flex-col justify-between">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
           <p className="text-sm text-dark-500 dark:text-dark-400 mb-1">{title}</p>
           <p className="text-2xl font-bold text-dark-900 dark:text-dark-100">{value}</p>
         </div>
-        <div className="text-dark-500 dark:text-dark-400">{icon}</div>
+        <div className="text-dark-500 dark:text-dark-400 flex-shrink-0">{icon}</div>
       </div>
-      <div className="mt-4 flex items-center justify-between gap-2">
+      <div className="mt-4 pt-3 border-t border-dark-100 dark:border-dark-800/70 flex items-center justify-between gap-2 min-h-[28px]">
         <span className="text-xs text-dark-600 dark:text-dark-400 truncate">{subtitle}</span>
-        {badge}
+        {badge && <div className="flex-shrink-0">{badge}</div>}
       </div>
     </Card>
   )

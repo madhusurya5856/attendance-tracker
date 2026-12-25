@@ -23,7 +23,7 @@ if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       if (!registration) return
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
-          registration.update().catch(() => {})
+          registration.update().catch(() => { })
         }
       })
     })
