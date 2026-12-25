@@ -1,6 +1,7 @@
 import React, { Component, Suspense, lazy, useEffect } from 'react'
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { Analytics } from '@vercel/analytics/react'
+import { SpeedInsights } from '@vercel/speed-insights/react'
 import { useAuth } from './contexts/AuthContext'
 import { LoadingScreen } from './components/ui/LoadingScreen'
 
@@ -219,6 +220,7 @@ export default function App() {
     <AppErrorBoundary>
       <AppRoutes />
       <Analytics />
+      <SpeedInsights />
     </AppErrorBoundary>
   )
 }
